@@ -1,0 +1,135 @@
+import { z } from "zod";
+import { requireUser } from "@/lib/session";
+import { handleRouteError, json } from "@/lib/errors";
+import { assertSameOrigin } from "@/lib/origin";
+import { prisma } from "@/lib/prisma";
+import { sanitizeProfileInput } from "@/lib/rbac";
+
+const safeHttpUrl = z
+  .string()
+  .max(200)
+  .refine(
+    (value) => value === "" || value.startsWith("https://") || value.startsWith("http://"),
+    "Must start with http:// or https://",
+  );
+
+const patchSchema = z.object({
+  name: z.string().min(1).max(80).optional(),
+  bio: z.string().max(280).optional(),
+  location: z.string().max(120).optional(),
+  website: safeHttpUrl.optional(),
+  image: z
+    .string()
+    .url()
+    .refine((value) => value.startsWith("https://") || value.startsWith("http://"))
+    .optional(),
+  isPrivate: z.boolean().optional(),
+  allowMessagesFrom: z.enum(["EVERYONE", "FOLLOWERS", "NOBODY"]).optional(),
+  showActivityStatus: z.boolean().optional(),
+  notifyLikes: z.boolean().optional(),
+  notifyComments: z.boolean().optional(),
+  notifyFollows: z.boolean().optional(),
+  notifyMessages: z.boolean().optional(),
+  theme: z.enum(["dark", "midnight", "light"]).optional(),
+  role: z.unknown().optional(),
+});
+
+export async function GET(req: Request) {
+  try {
+    const user = await requireUser();
+    const withSafety = new URL(req.url).searchParams.get("safety") === "1";
+    const base = {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      username: user.username,
+      bio: user.bio,
+      location: user.location,
+      website: user.website,
+      image: user.image,
+      role: user.role,
+      onboardingComplete: user.onboardingComplete,
+      isPrivate: user.isPrivate,
+      allowMessagesFrom: user.allowMessagesFrom,
+      showActivityStatus: user.showActivityStatus,
+      notifyLikes: user.notifyLikes,
+      notifyComments: user.notifyComments,
+      notifyFollows: user.notifyFollows,
+      notifyMessages: user.notifyMessages,
+      theme: user.theme,
+      createdAt: user.createdAt,
+    };
+    if (!withSafety) return json(base);
+    const [blocked, restricted, muted] = await Promise.all([
+      prisma.block.findMany({
+        where: { blockerId: user.id },
+        include: { blocked: { select: { id: true, name: true, username: true, image: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.restrict.findMany({
+        where: { restricterId: user.id },
+        include: { restricted: { select: { id: true, name: true, username: true, image: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.mute.findMany({
+        where: { muterId: user.id },
+        include: { muted: { select: { id: true, name: true, username: true, image: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
+    return json({
+      ...base,
+      safety: {
+        blocked: blocked.map((r) => r.blocked),
+        restricted: restricted.map((r) => r.restricted),
+        muted: muted.map((r) => r.muted),
+      },
+    });
+  } catch (error) {
+    return handleRouteError(error);
+  }
+}
+
+export async function PATCH(req: Request) {
+  try {
+    assertSameOrigin(req);
+    const user = await requireUser();
+    const parsed = patchSchema.parse(await req.json());
+    const safe = sanitizeProfileInput(parsed);
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        name: typeof safe.name === "string" ? safe.name : undefined,
+        bio: typeof safe.bio === "string" ? safe.bio : undefined,
+        location: typeof safe.location === "string" ? safe.location : undefined,
+        website: typeof safe.website === "string" ? safe.website : undefined,
+        image: typeof safe.image === "string" ? safe.image : undefined,
+        isPrivate: typeof safe.isPrivate === "boolean" ? safe.isPrivate : undefined,
+        allowMessagesFrom:
+          safe.allowMessagesFrom === "EVERYONE" ||
+          safe.allowMessagesFrom === "FOLLOWERS" ||
+          safe.allowMessagesFrom === "NOBODY"
+            ? safe.allowMessagesFrom
+            : undefined,
+        showActivityStatus:
+          typeof safe.showActivityStatus === "boolean" ? safe.showActivityStatus : undefined,
+        notifyLikes: typeof safe.notifyLikes === "boolean" ? safe.notifyLikes : undefined,
+        notifyComments: typeof safe.notifyComments === "boolean" ? safe.notifyComments : undefined,
+        notifyFollows: typeof safe.notifyFollows === "boolean" ? safe.notifyFollows : undefined,
+        notifyMessages: typeof safe.notifyMessages === "boolean" ? safe.notifyMessages : undefined,
+        theme:
+          safe.theme === "dark" || safe.theme === "midnight" || safe.theme === "light"
+            ? safe.theme
+            : undefined,
+      },
+    });
+    return json({
+      ok: true,
+      username: updated.username,
+      role: updated.role,
+      theme: updated.theme,
+    });
+  } catch (error) {
+    return handleRouteError(error);
+  }
+}

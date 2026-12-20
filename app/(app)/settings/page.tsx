@@ -1,0 +1,321 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Bell, Lock, Palette, Shield, User } from "lucide-react";
+import { useGlobalLoader } from "@/components/providers";
+import { formatPostDateTime } from "@/lib/posts";
+
+type SafetyUser = { id: string; name: string | null; username: string | null; image: string | null };
+type SettingsTab = "profile" | "privacy" | "notifications" | "appearance" | "safety" | "account";
+
+export default function SettingsPage() {
+  const { applyTheme } = useGlobalLoader();
+  const [tab, setTab] = useState<SettingsTab>("profile");
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("USER");
+  const [createdAt, setCreatedAt] = useState("");
+  const [bio, setBio] = useState("");
+  const [location, setLocation] = useState("");
+  const [website, setWebsite] = useState("");
+  const [image, setImage] = useState("");
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [allowMessagesFrom, setAllowMessagesFrom] = useState<"EVERYONE" | "FOLLOWERS" | "NOBODY">("EVERYONE");
+  const [showActivityStatus, setShowActivityStatus] = useState(true);
+  const [notifyLikes, setNotifyLikes] = useState(true);
+  const [notifyComments, setNotifyComments] = useState(true);
+  const [notifyFollows, setNotifyFollows] = useState(true);
+  const [notifyMessages, setNotifyMessages] = useState(true);
+  const [theme, setTheme] = useState<"dark" | "midnight" | "light">("dark");
+  const [safety, setSafety] = useState<{
+    blocked: SafetyUser[];
+    restricted: SafetyUser[];
+    muted: SafetyUser[];
+  }>({ blocked: [], restricted: [], muted: [] });
+  const [message, setMessage] = useState("");
+
+  async function load() {
+    const res = await fetch("/api/me?safety=1");
+    if (!res.ok) return;
+    const data = await res.json();
+    setName(data.name ?? "");
+    setUsername(data.username ?? "");
+    setEmail(data.email ?? "");
+    setRole(data.role ?? "USER");
+    setCreatedAt(data.createdAt ?? "");
+    setBio(data.bio ?? "");
+    setLocation(data.location ?? "");
+    setWebsite(data.website ?? "");
+    setImage(data.image ?? "");
+    setIsPrivate(Boolean(data.isPrivate));
+    setAllowMessagesFrom(data.allowMessagesFrom ?? "EVERYONE");
+    setShowActivityStatus(data.showActivityStatus !== false);
+    setNotifyLikes(data.notifyLikes !== false);
+    setNotifyComments(data.notifyComments !== false);
+    setNotifyFollows(data.notifyFollows !== false);
+    setNotifyMessages(data.notifyMessages !== false);
+    setTheme(data.theme ?? "dark");
+    if (data.safety) setSafety(data.safety);
+  }
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void load();
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+
+  async function save(e?: React.FormEvent) {
+    e?.preventDefault();
+    setMessage("");
+    const res = await fetch("/api/me", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name,
+        bio,
+        location,
+        website,
+        ...(image ? { image } : {}),
+        isPrivate,
+        allowMessagesFrom,
+        showActivityStatus,
+        notifyLikes,
+        notifyComments,
+        notifyFollows,
+        notifyMessages,
+        theme,
+        role: "ADMIN", // ignored server-side
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      applyTheme(data.theme || theme);
+      setMessage(`Settings saved. Your role remains ${data.role}.`);
+    } else {
+      setMessage(data.error || "Could not save settings.");
+    }
+  }
+
+  async function toggleSafety(u: SafetyUser, action: "block" | "restrict" | "mute") {
+    if (!u.username) return;
+    await fetch(`/api/users/${u.username}/${action}`, { method: "POST" });
+    await load();
+  }
+
+  const tabs: { id: SettingsTab; label: string; icon: typeof User }[] = [
+    { id: "profile", label: "Profile", icon: User },
+    { id: "privacy", label: "Privacy", icon: Lock },
+    { id: "notifications", label: "Alerts", icon: Bell },
+    { id: "appearance", label: "Theme", icon: Palette },
+    { id: "safety", label: "Safety", icon: Shield },
+    { id: "account", label: "Account", icon: User },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <p className="text-xs uppercase tracking-[0.22em] text-[var(--accent-2)] font-semibold">
+          Preferences
+        </p>
+        <h1 className="display text-3xl font-bold">Settings</h1>
+      </div>
+
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap border transition ${
+                tab === t.id
+                  ? "pill-active"
+                  : "border-[var(--line)] bg-[var(--bg-input)] text-[var(--muted)]"
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" /> {t.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === "profile" && (
+        <form onSubmit={save} className="card p-6 space-y-4">
+          <div className="flex items-center gap-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={image || `https://api.dicebear.com/9.x/initials/svg?seed=${username || "u"}`}
+              alt=""
+              className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[var(--line)]"
+            />
+            <div className="flex-1">
+              <p className="font-semibold text-sm">@{username}</p>
+              <input
+                value={image}
+                onChange={(e) => setImage(e.target.value)}
+                placeholder="Avatar image URL (https://...)"
+                className="mt-1.5 w-full input-surface rounded-xl px-3 py-1.5 text-xs"
+              />
+            </div>
+          </div>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name" className="w-full input-surface rounded-xl px-3 py-2.5 text-sm" />
+          <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Short bio (max 280 chars)" className="w-full input-surface rounded-xl px-3 py-2.5 text-sm min-h-24" />
+          <div className="grid sm:grid-cols-2 gap-3">
+            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" className="input-surface rounded-xl px-3 py-2.5 text-sm" />
+            <input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" className="input-surface rounded-xl px-3 py-2.5 text-sm" />
+          </div>
+          <button className="accent-btn rounded-xl px-5 py-2.5 text-sm">Save profile</button>
+        </form>
+      )}
+
+      {tab === "privacy" && (
+        <form onSubmit={save} className="card p-6 space-y-4 text-sm">
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="font-medium">Private account</p>
+              <p className="text-xs text-[var(--muted)]">Only followers can see your posts.</p>
+            </div>
+            <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} className="w-4 h-4 accent-[var(--accent)]" />
+          </label>
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <p className="font-medium">Show activity status</p>
+              <p className="text-xs text-[var(--muted)]">Let others know when you were active.</p>
+            </div>
+            <input type="checkbox" checked={showActivityStatus} onChange={(e) => setShowActivityStatus(e.target.checked)} className="w-4 h-4 accent-[var(--accent)]" />
+          </label>
+          <div className="space-y-1">
+            <p className="font-medium">Who can message you</p>
+            <select
+              value={allowMessagesFrom}
+              onChange={(e) => setAllowMessagesFrom(e.target.value as "EVERYONE" | "FOLLOWERS" | "NOBODY")}
+              className="w-full input-surface rounded-xl px-3 py-2.5 text-sm"
+            >
+              <option value="EVERYONE">Everyone</option>
+              <option value="FOLLOWERS">Followers only</option>
+              <option value="NOBODY">Nobody</option>
+            </select>
+          </div>
+          <button className="accent-btn rounded-xl px-5 py-2.5 text-sm">Save privacy</button>
+        </form>
+      )}
+
+      {tab === "notifications" && (
+        <form onSubmit={save} className="card p-6 space-y-4 text-sm">
+          {[
+            { label: "Likes", value: notifyLikes, set: setNotifyLikes },
+            { label: "Comments & replies", value: notifyComments, set: setNotifyComments },
+            { label: "New followers", value: notifyFollows, set: setNotifyFollows },
+            { label: "Direct & group messages", value: notifyMessages, set: setNotifyMessages },
+          ].map((row) => (
+            <label key={row.label} className="flex items-center justify-between cursor-pointer">
+              <span>{row.label}</span>
+              <input
+                type="checkbox"
+                checked={row.value}
+                onChange={(e) => row.set(e.target.checked)}
+                className="w-4 h-4 accent-[var(--accent)]"
+              />
+            </label>
+          ))}
+          <button className="accent-btn rounded-xl px-5 py-2.5 text-sm">Save alerts</button>
+        </form>
+      )}
+
+      {tab === "appearance" && (
+        <form onSubmit={save} className="card p-6 space-y-4">
+          <div className="grid sm:grid-cols-3 gap-3">
+            {(
+              [
+                { id: "dark", label: "Obsidian Dark", desc: "Warm sunset accent" },
+                { id: "midnight", label: "Midnight Blue", desc: "Electric cyan glow" },
+                { id: "light", label: "Clean Light", desc: "Crisp daytime contrast" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setTheme(opt.id);
+                  applyTheme(opt.id);
+                }}
+                className={`p-4 rounded-2xl border text-left transition ${
+                  theme === opt.id ? "pill-active" : "border-[var(--line)] bg-[var(--bg-input)]"
+                }`}
+              >
+                <p className="font-semibold text-sm">{opt.label}</p>
+                <p className="text-xs text-[var(--muted)] mt-0.5">{opt.desc}</p>
+              </button>
+            ))}
+          </div>
+          <button className="accent-btn rounded-xl px-5 py-2.5 text-sm">Save theme</button>
+        </form>
+      )}
+
+      {tab === "safety" && (
+        <div className="space-y-4">
+          {(
+            [
+              { title: "Blocked users", key: "blocked", action: "block", label: "Unblock" },
+              { title: "Restricted users", key: "restricted", action: "restrict", label: "Unrestrict" },
+              { title: "Muted users", key: "muted", action: "mute", label: "Unmute" },
+            ] as const
+          ).map((group) => (
+            <section key={group.key} className="card p-5 space-y-3">
+              <h2 className="font-bold text-sm">
+                {group.title} ({safety[group.key].length})
+              </h2>
+              {safety[group.key].length === 0 ? (
+                <p className="text-xs text-[var(--muted)]">None yet.</p>
+              ) : (
+                safety[group.key].map((u) => (
+                  <div key={u.id} className="flex items-center gap-3 text-sm">
+                    <Link href={`/u/${u.username}`} className="font-medium hover:underline flex-1">
+                      @{u.username}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void toggleSafety(u, group.action)}
+                      className="text-xs px-3 py-1 rounded-lg bg-[var(--bg-input)] border border-[var(--line)] hover:bg-[var(--bg-hover)]"
+                    >
+                      {group.label}
+                    </button>
+                  </div>
+                ))
+              )}
+            </section>
+          ))}
+        </div>
+      )}
+
+      {tab === "account" && (
+        <section className="card p-6 space-y-3 text-sm">
+          <div className="flex justify-between">
+            <span className="text-[var(--muted)]">Email</span>
+            <span>{email}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[var(--muted)]">Username</span>
+            <span>@{username}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[var(--muted)]">Role (server-enforced)</span>
+            <span className="font-semibold text-[var(--accent-2)]">{role}</span>
+          </div>
+          {createdAt && (
+            <div className="flex justify-between">
+              <span className="text-[var(--muted)]">Joined</span>
+              <span>{formatPostDateTime(createdAt)}</span>
+            </div>
+          )}
+        </section>
+      )}
+
+      {message && <p className="text-sm text-[var(--accent-2)]">{message}</p>}
+    </div>
+  );
+}

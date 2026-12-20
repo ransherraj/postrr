@@ -1,0 +1,110 @@
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { requireUser } from "@/lib/session";
+import { handleRouteError, json, HttpError } from "@/lib/errors";
+import { assertSameOrigin } from "@/lib/origin";
+import { decodeCursor, encodeCursor } from "@/lib/pagination";
+import { notify } from "@/lib/notifications";
+import { rateLimit } from "@/lib/rate-limit";
+import { isBlockedEitherWay } from "@/lib/visibility";
+
+const schema = z.object({
+  body: z.string().min(1).max(4000),
+});
+
+async function requireMember(conversationId: string, userId: string) {
+  const member = await prisma.conversationMember.findUnique({
+    where: { conversationId_userId: { conversationId, userId } },
+  });
+  if (!member) throw new HttpError(403, "Not a member of this conversation");
+  return member;
+}
+
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  try {
+    const user = await requireUser();
+    const { id } = await ctx.params;
+    await requireMember(id, user.id);
+    const url = new URL(req.url);
+    const cursor = decodeCursor(url.searchParams.get("cursor"));
+    const take = 40;
+    const rows = await prisma.message.findMany({
+      where: {
+        conversationId: id,
+        deletedAt: null,
+        ...(cursor
+          ? {
+              OR: [
+                { createdAt: { gt: new Date(cursor.createdAt) } },
+                { createdAt: new Date(cursor.createdAt), id: { gt: cursor.id } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take,
+      include: {
+        sender: { select: { id: true, name: true, username: true, image: true } },
+      },
+    });
+    const last = rows[rows.length - 1];
+    return json({
+      items: rows,
+      nextCursor: last ? encodeCursor(last.createdAt, last.id) : null,
+    });
+  } catch (error) {
+    return handleRouteError(error);
+  }
+}
+
+export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  try {
+    assertSameOrigin(req);
+    const user = await requireUser();
+    await rateLimit(`msg:${user.id}`, 60, 60_000);
+    const { id } = await ctx.params;
+    await requireMember(id, user.id);
+    const convo = await prisma.conversation.findUnique({
+      where: { id },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!convo) throw new HttpError(404, "Not found");
+    if (convo.type === "DIRECT") {
+      const other = convo.members.find((m) => m.userId !== user.id);
+      if (other && (await isBlockedEitherWay(user.id, other.userId))) {
+        throw new HttpError(403, "Cannot message a blocked account");
+      }
+    }
+    const body = schema.parse(await req.json());
+    const message = await prisma.message.create({
+      data: {
+        conversationId: id,
+        senderId: user.id,
+        body: body.body,
+      },
+      include: {
+        sender: { select: { id: true, name: true, username: true, image: true } },
+      },
+    });
+    await prisma.conversation.update({
+      where: { id },
+      data: { updatedAt: new Date() },
+    });
+    const members = await prisma.conversationMember.findMany({
+      where: { conversationId: id, userId: { not: user.id } },
+    });
+    await Promise.all(
+      members.map((member) =>
+        notify({
+          userId: member.userId,
+          actorId: user.id,
+          type: "MESSAGE",
+          entityId: id,
+        }),
+      ),
+    );
+    return json(message, 201);
+  } catch (error) {
+    return handleRouteError(error);
+  }
+}
