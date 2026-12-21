@@ -55,7 +55,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ username: strin
         posts: [],
       });
     }
-    const [following, muted, restricted] = await Promise.all([
+    const [following, muted, restricted, followRequest] = await Promise.all([
       prisma.follow.findUnique({
         where: { followerId_followingId: { followerId: viewer.id, followingId: user.id } },
       }),
@@ -64,6 +64,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ username: strin
       }),
       prisma.restrict.findUnique({
         where: { restricterId_restrictedId: { restricterId: viewer.id, restrictedId: user.id } },
+      }),
+      prisma.followRequest.findUnique({
+        where: { requesterId_recipientId: { requesterId: viewer.id, recipientId: user.id } },
+        select: { status: true },
       }),
     ]);
 
@@ -108,6 +112,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ username: strin
       },
       viewer: {
         following: Boolean(following),
+        followRequested: followRequest?.status === "PENDING",
         muted: Boolean(muted),
         restricted: Boolean(restricted),
         blocked: false,

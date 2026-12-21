@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   Ban,
@@ -9,6 +10,7 @@ import {
   MapPin,
   Search,
   ShieldAlert,
+  X,
   VolumeX,
 } from "lucide-react";
 import { PostCard, type PostCardData } from "@/components/feed/PostCard";
@@ -28,6 +30,7 @@ type Profile = {
   };
   viewer: {
     following: boolean;
+    followRequested?: boolean;
     muted: boolean;
     restricted: boolean;
     blocked: boolean;
@@ -38,6 +41,7 @@ type Profile = {
 };
 
 const KINDS = ["ALL", "POST", "PHOTO", "REEL", "JOB", "FILE"] as const;
+type ConnectionUser = { id: string; name: string | null; username: string | null; image: string | null; bio: string | null };
 
 export default function ProfilePage() {
   const params = useParams<{ username: string }>();
@@ -46,6 +50,9 @@ export default function ProfilePage() {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<(typeof KINDS)[number]>("ALL");
   const [feedback, setFeedback] = useState("");
+  const [connectionType, setConnectionType] = useState<"followers" | "following" | null>(null);
+  const [connections, setConnections] = useState<ConnectionUser[]>([]);
+  const [connectionsLoading, setConnectionsLoading] = useState(false);
 
   async function load(q = query, k = kind) {
     const sp = new URLSearchParams();
@@ -84,7 +91,11 @@ export default function ProfilePage() {
             ? payload.muted
               ? "User muted."
               : "User unmuted."
-            : "",
+            : payload.requested
+              ? "Follow request sent."
+              : payload.cancelledRequest
+                ? "Follow request cancelled."
+                : "",
     );
     await load();
   }
@@ -98,10 +109,21 @@ export default function ProfilePage() {
     });
     const payload = await res.json();
     if (payload.id) {
-      window.location.href = "/messages";
+      window.location.href = `/messages?conversation=${encodeURIComponent(payload.id)}`;
     } else {
       setFeedback(payload.error || "Cannot start conversation.");
     }
+  }
+
+  async function openConnections(type: "followers" | "following") {
+    setConnectionType(type);
+    setConnectionsLoading(true);
+    try {
+      const res = await fetch(`/api/users/${params.username}/connections?type=${type}`);
+      const payload = await res.json();
+      if (!res.ok) { setFeedback(payload.error || "Could not load connections"); setConnectionType(null); return; }
+      setConnections(payload.items ?? []);
+    } finally { setConnectionsLoading(false); }
   }
 
   if (notFound) return <p className="card p-6 text-sm text-[var(--muted)]">Profile not found.</p>;
@@ -160,14 +182,14 @@ export default function ProfilePage() {
               <strong>{data.user.counts.posts}</strong>{" "}
               <span className="text-[var(--muted)]">posts</span>
             </span>
-            <span>
+            <button type="button" onClick={() => void openConnections("followers")} className="hover:text-[var(--accent-2)]">
               <strong>{data.user.counts.followers}</strong>{" "}
               <span className="text-[var(--muted)]">followers</span>
-            </span>
-            <span>
+            </button>
+            <button type="button" onClick={() => void openConnections("following")} className="hover:text-[var(--accent-2)]">
               <strong>{data.user.counts.following}</strong>{" "}
               <span className="text-[var(--muted)]">following</span>
-            </span>
+            </button>
           </div>
 
           {!data.viewer.isSelf && (
@@ -178,7 +200,7 @@ export default function ProfilePage() {
                     onClick={() => void act("follow")}
                     className="accent-btn rounded-xl px-4 py-2 text-xs"
                   >
-                    {data.viewer.following ? "Following" : "Follow"}
+                    {data.viewer.following ? "Following" : data.viewer.followRequested ? "Requested" : "Follow"}
                   </button>
                   <button
                     onClick={() => void startDirect()}
@@ -304,6 +326,26 @@ export default function ProfilePage() {
             )}
           </div>
         </>
+      )}
+      {connectionType && (
+        <div className="fixed inset-0 z-50 bg-black/65 p-4 flex items-center justify-center" onMouseDown={(event) => { if (event.target === event.currentTarget) setConnectionType(null); }}>
+          <section role="dialog" aria-modal="true" aria-label={connectionType} className="card w-full max-w-md max-h-[80vh] overflow-hidden flex flex-col">
+            <header className="p-4 border-b border-[var(--line)] flex items-center justify-between">
+              <h2 className="font-bold capitalize">{connectionType}</h2>
+              <button type="button" onClick={() => setConnectionType(null)} aria-label="Close"><X className="w-4 h-4" /></button>
+            </header>
+            <div className="overflow-y-auto p-2">
+              {connectionsLoading ? <p className="p-4 text-sm text-[var(--muted)]">Loading…</p> : connections.map((person) => (
+                <Link key={person.id} href={`/u/${person.username}`} onClick={() => setConnectionType(null)} className="flex items-center gap-3 p-3 rounded-xl hover:bg-[var(--bg-hover)]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={person.image || `https://api.dicebear.com/9.x/initials/svg?seed=${person.username || "user"}`} alt="" className="w-10 h-10 rounded-full object-cover" />
+                  <span className="min-w-0"><strong className="block text-sm truncate">{person.name || person.username}</strong><span className="text-xs text-[var(--muted)]">@{person.username}</span></span>
+                </Link>
+              ))}
+              {!connectionsLoading && connections.length === 0 && <p className="p-4 text-sm text-[var(--muted)]">No {connectionType} yet.</p>}
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );

@@ -23,7 +23,7 @@ export async function notify(input: {
   if (!recipient) return;
   if (input.type === "LIKE" && !recipient.notifyLikes) return;
   if (input.type === "COMMENT" && !recipient.notifyComments) return;
-  if (input.type === "FOLLOW" && !recipient.notifyFollows) return;
+  if ((input.type === "FOLLOW" || input.type === "FOLLOW_REQUEST") && !recipient.notifyFollows) return;
   if (input.type === "MESSAGE" && !recipient.notifyMessages) return;
 
   await prisma.notification.create({

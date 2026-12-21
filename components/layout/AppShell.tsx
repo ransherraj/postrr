@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   Bookmark,
@@ -32,9 +33,25 @@ const links = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { data } = useSession();
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
   const username = data?.user?.username;
   const role = data?.user?.role;
   const isHome = pathname === "/";
+
+  useEffect(() => {
+    if (!username) return;
+    if (pathname === "/notifications") {
+      setUnreadAlerts(0);
+      return;
+    }
+    const refresh = () => fetch("/api/notifications", { headers: { "x-silent": "1" } })
+      .then((res) => res.ok ? res.json() : null)
+      .then((payload) => { if (payload) setUnreadAlerts(payload.unread ?? 0); })
+      .catch(() => {});
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [username, pathname]);
 
   return (
     <div className="min-h-screen">
@@ -57,6 +74,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {links.map((link) => {
             const Icon = link.icon;
             const active = pathname === link.href;
+            const isAlerts = link.href === "/notifications";
             return (
               <Link
                 key={link.href}
@@ -67,7 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     : "text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--ink)] border border-transparent"
                 }`}
               >
-                <Icon className={`w-5 h-5 ${active ? "text-[var(--accent)]" : ""}`} />
+                <span className="relative"><Icon className={`w-5 h-5 ${active ? "text-[var(--accent)]" : ""}`} />{isAlerts && unreadAlerts > 0 && <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] leading-4 text-center">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span>}</span>
                 {link.label}
               </Link>
             );
@@ -144,6 +162,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="display font-bold text-lg">Postrr</span>
           </Link>
           <div className="flex items-center gap-2">
+            <Link href="/notifications" aria-label={unreadAlerts > 0 ? `Notifications, ${unreadAlerts} unread` : "Notifications"} className="relative p-2 rounded-xl bg-[var(--bg-input)] border border-[var(--line)]">
+              <Bell className="w-4 h-4" />
+              {unreadAlerts > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] leading-4 text-center">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span>}
+            </Link>
             <Link href="/settings" className="p-2 rounded-xl bg-[var(--bg-input)] border border-[var(--line)]">
               <Settings className="w-4 h-4" />
             </Link>
@@ -166,6 +188,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {[links[0], links[1], links[2], links[3], links[4]].map((link) => {
             const Icon = link.icon;
             const active = pathname === link.href;
+            const isAlerts = link.href === "/notifications";
             return (
               <Link
                 key={link.href}
@@ -174,7 +197,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   active ? "text-[var(--accent)]" : "text-[var(--muted)]"
                 }`}
               >
-                <Icon className="w-5 h-5 mb-0.5" />
+                <span className="relative"><Icon className="w-5 h-5 mb-0.5" />{isAlerts && unreadAlerts > 0 && <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] leading-4 text-center">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span>}</span>
                 {link.label}
               </Link>
             );

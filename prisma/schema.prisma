@@ -61,9 +61,16 @@ enum NotificationType {
   LIKE
   COMMENT
   FOLLOW
+  FOLLOW_REQUEST
   MESSAGE
   REPORT
   SYSTEM
+}
+
+enum FollowRequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
 }
 
 enum ReportTarget {
@@ -113,6 +120,8 @@ model User {
   bookmarks           Bookmark[]
   following           Follow[]            @relation("Follower")
   followers           Follow[]            @relation("Following")
+  sentFollowRequests  FollowRequest[]     @relation("FollowRequester")
+  receivedFollowRequests FollowRequest[]  @relation("FollowRecipient")
   conversations       ConversationMember[]
   messages            Message[]
   notifications       Notification[]      @relation("NotificationRecipient")
@@ -257,6 +266,22 @@ model Follow {
   @@id([followerId, followingId])
   @@index([followingId, createdAt])
   @@index([followerId, createdAt])
+}
+
+model FollowRequest {
+  id          String             @id @default(cuid())
+  requesterId String
+  recipientId String
+  status      FollowRequestStatus @default(PENDING)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  requester User @relation("FollowRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  recipient User @relation("FollowRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, recipientId])
+  @@index([recipientId, status, createdAt])
+  @@index([requesterId, status])
 }
 
 model Conversation {

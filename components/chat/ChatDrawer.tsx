@@ -39,7 +39,8 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     const data = await res.json();
     const list: Conversation[] = data.items ?? [];
     setItems(list);
-    setActive((prev) => prev ?? list[0]?.id ?? null);
+    const requested = new URLSearchParams(window.location.search).get("conversation");
+    setActive((prev) => prev ?? (requested && list.some((item) => item.id === requested) ? requested : list[0]?.id ?? null));
   }, [selfId]);
 
   const loadMessages = useCallback(async (id: string) => {
