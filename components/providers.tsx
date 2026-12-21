@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { Loader2 } from "lucide-react";
+import { ensureChatKey } from "@/lib/chat-crypto";
 
 type LoaderContextValue = {
   loading: boolean;
@@ -73,6 +74,9 @@ function GlobalRuntime({ children }: { children: React.ReactNode }) {
   // Sync user's DB theme preference once authenticated
   useEffect(() => {
     if (status !== "authenticated") return;
+    // Prepare encrypted messaging while the user is anywhere in the app, so
+    // recipients do not have to visit the Messages page before they can be messaged.
+    void ensureChatKey().catch(() => {});
     const orig = window.fetch.bind(window);
     orig("/api/me", { headers: { "x-silent": "1" } })
       .then((res) => (res.ok ? res.json() : null))

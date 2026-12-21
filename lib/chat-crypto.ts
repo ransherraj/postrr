@@ -2,7 +2,7 @@
 
 const STORAGE_KEY = "postrr.e2ee.rsa.v1";
 type KeyBundle = { publicKey: string; privateKey: string };
-export type EncryptedBody = { v: 1; iv: string; ciphertext: string; keys: Record<string, string> };
+export type EncryptedBody = { v: 1; iv: string; ciphertext: string; keys: Record<string, string>; clientId?: string };
 
 function b64(bytes: ArrayBuffer | Uint8Array) {
   const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -28,10 +28,10 @@ export async function ensureChatKey() {
   const res = await fetch("/api/me/encryption-key", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ publicKey: keys.publicKey }) });
   if (!res.ok) throw new Error("Could not register your chat encryption key");
 }
-export async function encryptForMembers(plaintext: string, members: { id: string; encryptionPublicKey: string | null }[], selfId: string): Promise<string> {
+export async function encryptForMembers(plaintext: string, members: { id: string; encryptionPublicKey: string | null }[], selfId: string, clientId?: string): Promise<string> {
   const self = await getKeys();
   const recipients = [...members, { id: selfId, encryptionPublicKey: self.publicKey }];
-  if (recipients.some((member) => !member.encryptionPublicKey)) throw new Error("A chat member needs to open Messages once to enable encrypted chat.");
+  if (recipients.some((member) => !member.encryptionPublicKey)) throw new Error("A conversation member's encryption key is not registered yet.");
   const aes = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, new TextEncoder().encode(plaintext));
@@ -41,7 +41,10 @@ export async function encryptForMembers(plaintext: string, members: { id: string
     const pub = await crypto.subtle.importKey("spki", unb64(member.encryptionPublicKey!), { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
     keys[member.id] = b64(await crypto.subtle.encrypt({ name: "RSA-OAEP" }, pub, raw));
   }
-  return JSON.stringify({ v: 1, iv: b64(iv), ciphertext: b64(ciphertext), keys } satisfies EncryptedBody);
+  return JSON.stringify({ v: 1, iv: b64(iv), ciphertext: b64(ciphertext), keys, clientId } satisfies EncryptedBody);
+}
+export function encryptedClientId(body: string) {
+  try { return (JSON.parse(body) as EncryptedBody).clientId ?? null; } catch { return null; }
 }
 export async function decryptForSelf(body: string, selfId: string) {
   try {

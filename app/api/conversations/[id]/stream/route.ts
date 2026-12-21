@@ -14,9 +14,15 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     `;
     if (!rows[0]?.allowed) throw new HttpError(403, "Accept this group invitation before opening the conversation");
 
-    let lastSeen = new Date();
-    let lastId = "";
+    const cursor = await prisma.message.findFirst({
+      where: { conversationId: id, deletedAt: null },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { createdAt: true, id: true },
+    });
+    let lastSeen = cursor?.createdAt ?? new Date(0);
+    let lastId = cursor?.id ?? "";
     let typingSignature: string | null = null;
+    let readSignature: string | null = null;
     const stream = await createSseStream(async () => {
       const rows = await prisma.message.findMany({
         where: {
@@ -49,6 +55,15 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       if (signature !== typingSignature) {
         typingSignature = signature;
         events.push({ type: "typing", payload: { users: typing } });
+      }
+      const readStates = await prisma.$queryRaw<Array<{ userId: string; lastReadAt: Date }>>`
+        SELECT "userId", "lastReadAt" FROM "ConversationMember"
+        WHERE "conversationId" = ${id} AND "status" = 'ACCEPTED' AND "userId" <> ${user.id}
+      `;
+      const nextReadSignature = readStates.map((state) => `${state.userId}:${state.lastReadAt.toISOString()}`).sort().join(",");
+      if (nextReadSignature !== readSignature) {
+        readSignature = nextReadSignature;
+        events.push({ type: "read", payload: { readStates } });
       }
       return events.length ? events : null;
     });

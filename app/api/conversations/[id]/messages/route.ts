@@ -47,8 +47,14 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       },
     });
     const last = rows[rows.length - 1];
+    const readStates = await prisma.$queryRaw<Array<{ userId: string; lastReadAt: Date }>>`
+      SELECT "userId", "lastReadAt" FROM "ConversationMember" WHERE "conversationId" = ${id} AND "status" = 'ACCEPTED'
+    `;
     return json({
-      items: rows,
+      items: rows.map((row) => ({
+        ...row,
+        readBy: readStates.filter((state) => state.userId !== user.id && state.lastReadAt >= row.createdAt).map((state) => state.userId),
+      })),
       nextCursor: last ? encodeCursor(last.createdAt, last.id) : null,
     });
   } catch (error) {

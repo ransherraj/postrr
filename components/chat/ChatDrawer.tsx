@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activeTransport } from "@/lib/realtime";
-import { decryptForSelf, encryptForMembers, ensureChatKey } from "@/lib/chat-crypto";
+import { decryptForSelf, encryptedClientId, encryptForMembers, ensureChatKey } from "@/lib/chat-crypto";
 import { Check, CheckCheck, MessageCircle, Plus, Search, Send, Users, X } from "lucide-react";
 
 type Person = { id: string; name: string | null; username: string | null; image: string | null; bio?: string | null; encryptionPublicKey?: string | null };
@@ -14,7 +14,7 @@ type Conversation = {
   members: Person[];
   lastMessage: { body: string; createdAt: string } | null;
 };
-type Message = { id: string; body: string; createdAt: string; senderId: string; sender: { name: string | null; username: string | null } };
+type Message = { id: string; body: string; createdAt: string; senderId: string; sender: { name: string | null; username: string | null }; readBy?: string[] };
 type GroupInvite = { id: string; title: string | null; createdAt: string; members: Person[] };
 
 function personTitle(person: Person) { return person.name || person.username || "Postrr user"; }
@@ -103,16 +103,42 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     const transport = activeTransport();
     if (transport.name === "sse") {
       const source = new EventSource(transport.subscribePath(active));
+      let fallbackTimer: number | undefined;
+      source.onopen = () => {
+        if (fallbackTimer) window.clearInterval(fallbackTimer);
+        fallbackTimer = undefined;
+      };
+      source.onerror = () => {
+        if (!fallbackTimer) fallbackTimer = window.setInterval(() => { void loadMessages(active); }, 1200);
+      };
       source.onmessage = (event) => {
         const parsed = JSON.parse(event.data);
         if (parsed.type === "message" && parsed.payload?.id) {
+          const clientId = encryptedClientId(parsed.payload.body);
           void decryptForSelf(parsed.payload.body, selfId).then((body) => {
-            if (live) setMessages((prev) => prev.some((m) => m.id === parsed.payload.id) ? prev : [...prev, { ...parsed.payload, body }]);
+            if (live) setMessages((prev) => {
+              if (prev.some((message) => message.id === parsed.payload.id)) return prev;
+              const localIndex = clientId ? prev.findIndex((message) => message.id === clientId) : -1;
+              if (localIndex >= 0) return prev.map((message, index) => index === localIndex ? { ...parsed.payload, body, readBy: [] } : message);
+              return [...prev, { ...parsed.payload, body, readBy: [] }];
+            });
           });
         }
         if (parsed.type === "typing") setTypingUsers(parsed.payload?.users ?? []);
+        if (parsed.type === "read") {
+          const readStates = parsed.payload?.readStates ?? [];
+          setMessages((prev) => prev.map((message) => ({
+            ...message,
+            readBy: message.senderId === selfId
+              ? readStates.filter((state: { userId: string; lastReadAt: string }) => new Date(state.lastReadAt).getTime() >= new Date(message.createdAt).getTime()).map((state: { userId: string }) => state.userId)
+              : message.readBy,
+          })));
+        }
+        if (parsed.type === "message" && parsed.payload?.senderId !== selfId) {
+          void fetch(`/api/conversations/${active}/read`, { method: "POST", headers: { "x-silent": "1" } });
+        }
       };
-      return () => { live = false; window.clearTimeout(initial); source.close(); updateTyping(false, active); };
+      return () => { live = false; window.clearTimeout(initial); if (fallbackTimer) window.clearInterval(fallbackTimer); source.close(); updateTyping(false, active); };
     }
     const timer = window.setInterval(() => { void loadMessages(active); }, 2500);
     return () => { live = false; window.clearTimeout(initial); window.clearInterval(timer); updateTyping(false, active); };
@@ -158,11 +184,33 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     if (!active || !draft.trim() || sending || !activeConversation) return;
     setError("");
     setSending(true);
+    const clientId = `local-${Date.now()}`;
     let encrypted: string;
-    try { encrypted = await encryptForMembers(draft.trim(), activeConversation.members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not encrypt message"); setSending(false); return; }
+    try {
+      let members = activeConversation.members;
+      try {
+        encrypted = await encryptForMembers(draft.trim(), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
+      } catch (cause) {
+        if (!(cause instanceof Error) || !cause.message.includes("encryption key is not registered")) throw cause;
+        // Recipient keys can arrive while their app is registering them. Refresh
+        // once before asking the sender to retry.
+        const res = await fetch("/api/conversations", { headers: { "x-silent": "1" } });
+        if (res.ok) {
+          const list: Conversation[] = (await res.json()).items ?? [];
+          setItems(list);
+          members = list.find((item) => item.id === active)?.members ?? members;
+        }
+        encrypted = await encryptForMembers(draft.trim(), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.includes("encryption key is not registered")
+        ? "Encrypted chat is syncing for this recipient. Try sending again in a moment."
+        : cause instanceof Error ? cause.message : "Could not encrypt message");
+      setSending(false);
+      return;
+    }
     const clearDraft = draft.trim();
-    const optimistic: Message = { id: `local-${Date.now()}`, body: clearDraft, createdAt: new Date().toISOString(), senderId: selfId, sender: { name: null, username: "you" } };
+    const optimistic: Message = { id: clientId, body: clearDraft, createdAt: new Date().toISOString(), senderId: selfId, sender: { name: null, username: "you" }, readBy: [] };
     setMessages((prev) => [...prev, optimistic]);
     setDraft("");
     updateTyping(false, active);
@@ -174,7 +222,9 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
         setDraft(clearDraft);
         setError(data.error || "Could not send message");
       } else {
-        setMessages((prev) => prev.map((message) => message.id === optimistic.id ? { ...data, body: optimistic.body } : message));
+        setMessages((prev) => prev.some((message) => message.id === data.id)
+          ? prev.map((message) => message.id === data.id ? { ...data, body: optimistic.body, readBy: message.readBy ?? [] } : message)
+          : prev.map((message) => message.id === optimistic.id ? { ...data, body: optimistic.body, readBy: [] } : message));
         void loadConvos();
       }
     } catch {
@@ -267,7 +317,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
               return <div key={message.id} className={`max-w-[86%] sm:max-w-[72%] ${mine ? "ml-auto" : "mr-auto"}`}>
                 {!mine && activeConversation.type === "GROUP" && <p className="px-2 mb-1 text-[10px] text-[var(--muted)]">@{message.sender.username}</p>}
                 <div className={`rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${mine ? "bg-[var(--accent)] text-[#140700] rounded-br-md" : "bg-white/8 rounded-bl-md"}`}>{message.body}</div>
-                <p className={`mt-1 px-1 flex items-center gap-1 text-[10px] text-[var(--muted)] ${mine ? "justify-end" : ""}`}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{mine && (message.id.startsWith("local-") ? <Check className="w-3 h-3" /> : <CheckCheck className="w-3 h-3" />)}</p>
+                <p className={`mt-1 px-1 flex items-center gap-1 text-[10px] text-[var(--muted)] ${mine ? "justify-end" : ""}`}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{mine && (message.readBy?.length ? <CheckCheck className="w-3 h-3 text-sky-400" aria-label="Seen" /> : message.id.startsWith("local-") ? <Check className="w-3 h-3" aria-label="Sending" /> : <CheckCheck className="w-3 h-3" aria-label="Delivered" />)}</p>
               </div>;
             })}
             <div ref={bottomRef} />
