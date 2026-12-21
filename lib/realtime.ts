@@ -23,7 +23,7 @@ export function activeTransport(): RealtimeTransport {
   return pollingTransport;
 }
 
-export async function createSseStream(poll: () => Promise<RealtimeEvent | null>, intervalMs = 250) {
+export async function createSseStream(poll: () => Promise<RealtimeEvent | RealtimeEvent[] | null>, intervalMs = 200) {
   let closed = false;
   const encoder = new TextEncoder();
   return new ReadableStream({
@@ -35,7 +35,8 @@ export async function createSseStream(poll: () => Promise<RealtimeEvent | null>,
       while (!closed) {
         try {
           const next = await poll();
-          if (next) push(next);
+          if (Array.isArray(next)) next.forEach(push);
+          else if (next) push(next);
         } catch {
           push({ type: "error", payload: { message: "poll_failed" } });
         }

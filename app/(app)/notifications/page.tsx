@@ -8,6 +8,7 @@ type Item = {
   type: string;
   createdAt: string;
   entityId: string | null;
+  payload: { kind?: string } | null;
   actor: { username: string | null; name: string | null } | null;
 };
 type FollowRequest = { id: string; createdAt: string; requester: { id: string; username: string | null; name: string | null; image: string | null; bio: string | null } };
@@ -67,7 +68,8 @@ export default function NotificationsPage() {
         <h2 className="font-bold">Recent activity</h2>
         {items.map((item) => {
           const who = item.actor?.username ? `@${item.actor.username}` : "Someone";
-          const text = item.type === "MESSAGE" ? "sent you a message" : item.type === "FOLLOW_REQUEST" ? "requested to follow you" : item.type === "FOLLOW" ? "followed you" : item.type.toLowerCase();
+          const groupInvite = item.payload?.kind === "GROUP_INVITE";
+          const text = groupInvite ? "invited you to a group" : item.type === "MESSAGE" ? "sent you a message" : item.type === "FOLLOW_REQUEST" ? "requested to follow you" : item.type === "FOLLOW" ? "followed you" : item.type.toLowerCase();
           const href = item.type === "MESSAGE" ? `/messages${item.entityId ? `?conversation=${encodeURIComponent(item.entityId)}` : ""}` : item.actor?.username ? `/u/${item.actor.username}` : "/notifications";
           return <Link key={item.id} href={href} className="card p-4 block hover:bg-[var(--bg-hover)]">
             <p className="text-sm"><span className="font-semibold">{who}</span> {text}</p>

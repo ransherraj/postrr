@@ -13,11 +13,10 @@ const schema = z.object({
 });
 
 async function requireMember(conversationId: string, userId: string) {
-  const member = await prisma.conversationMember.findUnique({
-    where: { conversationId_userId: { conversationId, userId } },
-  });
-  if (!member) throw new HttpError(403, "Not a member of this conversation");
-  return member;
+  const rows = await prisma.$queryRaw<Array<{ allowed: boolean }>>`
+    SELECT EXISTS(SELECT 1 FROM "ConversationMember" WHERE "conversationId" = ${conversationId} AND "userId" = ${userId} AND "status" = 'ACCEPTED') AS "allowed"
+  `;
+  if (!rows[0]?.allowed) throw new HttpError(403, "Accept this group invitation before opening the conversation");
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
@@ -69,6 +68,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       include: { members: { select: { userId: true } } },
     });
     if (!convo) throw new HttpError(404, "Not found");
+    const acceptedMembers = await prisma.$queryRaw<Array<{ userId: string }>>`
+      SELECT "userId" FROM "ConversationMember" WHERE "conversationId" = ${id} AND "status" = 'ACCEPTED'
+    `;
     if (convo.type === "DIRECT") {
       const other = convo.members.find((m) => m.userId !== user.id);
       if (other && (await isBlockedEitherWay(user.id, other.userId))) {
@@ -78,7 +80,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const body = schema.parse(await req.json());
     let parsed: { v?: number; keys?: Record<string, string> };
     try { parsed = JSON.parse(body.body); } catch { throw new HttpError(400, "Messages must be end-to-end encrypted"); }
-    if (parsed.v !== 1 || !parsed.keys || convo.members.some((member) => !parsed.keys?.[member.userId]) || !parsed.keys[user.id]) {
+    if (parsed.v !== 1 || !parsed.keys || acceptedMembers.some((member) => !parsed.keys?.[member.userId]) || !parsed.keys[user.id]) {
       throw new HttpError(400, "Encrypted message is missing a recipient key");
     }
     const message = await prisma.message.create({
@@ -95,11 +97,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       where: { id },
       data: { updatedAt: new Date() },
     });
-    const members = await prisma.conversationMember.findMany({
-      where: { conversationId: id, userId: { not: user.id } },
-    });
     await Promise.all(
-      members.map((member) =>
+      acceptedMembers.filter((member) => member.userId !== user.id).map((member) =>
         notify({
           userId: member.userId,
           actorId: user.id,

@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
 import { handleRouteError, json, HttpError } from "@/lib/errors";
 import { assertSameOrigin } from "@/lib/origin";
 import { isBlockedEitherWay } from "@/lib/visibility";
+import { notify } from "@/lib/notifications";
 
 const createSchema = z.object({
   type: z.enum(["DIRECT", "GROUP"]),
@@ -14,8 +16,24 @@ const createSchema = z.object({
 export async function GET() {
   try {
     const user = await requireUser();
+    const accepted = await prisma.$queryRaw<Array<{ conversationId: string }>>`
+      SELECT "conversationId" FROM "ConversationMember" WHERE "userId" = ${user.id} AND "status" = 'ACCEPTED'
+    `;
+    const conversationIds = accepted.map((row) => row.conversationId);
+    const acceptedMembers = conversationIds.length
+      ? await prisma.$queryRaw<Array<{ conversationId: string; userId: string }>>`
+          SELECT "conversationId", "userId" FROM "ConversationMember"
+          WHERE "status" = 'ACCEPTED' AND "conversationId" IN (${Prisma.join(conversationIds)})
+        `
+      : [];
+    const activeMemberIds = new Map<string, Set<string>>();
+    for (const row of acceptedMembers) {
+      const ids = activeMemberIds.get(row.conversationId) ?? new Set<string>();
+      ids.add(row.userId);
+      activeMemberIds.set(row.conversationId, ids);
+    }
     const memberships = await prisma.conversationMember.findMany({
-      where: { userId: user.id },
+      where: { userId: user.id, conversationId: { in: conversationIds } },
       include: {
         conversation: {
           include: {
@@ -44,7 +62,7 @@ export async function GET() {
           id: row.conversation.id,
           type: row.conversation.type,
           title: row.conversation.title,
-          members: row.conversation.members.map((member) => member.user),
+          members: row.conversation.members.filter((member) => activeMemberIds.get(row.conversationId)?.has(member.userId)).map((member) => member.user),
           lastMessage: row.conversation.messages[0] ? { ...row.conversation.messages[0], body: "🔒 Encrypted message" } : null,
           unread,
           updatedAt: row.conversation.updatedAt,
@@ -116,6 +134,21 @@ export async function POST(req: Request) {
         },
       },
     });
+    if (body.type === "GROUP") {
+      await prisma.$executeRaw`
+        UPDATE "ConversationMember" SET "status" = 'PENDING'
+        WHERE "conversationId" = ${conversation.id} AND "userId" <> ${user.id}
+      `;
+    }
+    if (body.type === "GROUP") {
+      await Promise.all(uniqueIds.filter((id) => id !== user.id).map((id) => notify({
+        userId: id,
+        actorId: user.id,
+        type: "MESSAGE",
+        entityId: conversation.id,
+        payload: { kind: "GROUP_INVITE" },
+      })));
+    }
     return json({ id: conversation.id, existing: false }, 201);
   } catch (error) {
     return handleRouteError(error);

@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
 import { handleRouteError, HttpError } from "@/lib/errors";
-import { createSseStream } from "@/lib/realtime";
+import { createSseStream, type RealtimeEvent } from "@/lib/realtime";
 
 export const runtime = "nodejs";
 
@@ -9,27 +9,48 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   try {
     const user = await requireUser();
     const { id } = await ctx.params;
-    const member = await prisma.conversationMember.findUnique({
-      where: { conversationId_userId: { conversationId: id, userId: user.id } },
-    });
-    if (!member) throw new HttpError(403, "Not a member of this conversation");
+    const rows = await prisma.$queryRaw<Array<{ allowed: boolean }>>`
+      SELECT EXISTS(SELECT 1 FROM "ConversationMember" WHERE "conversationId" = ${id} AND "userId" = ${user.id} AND "status" = 'ACCEPTED') AS "allowed"
+    `;
+    if (!rows[0]?.allowed) throw new HttpError(403, "Accept this group invitation before opening the conversation");
 
     let lastSeen = new Date();
+    let lastId = "";
+    let typingSignature: string | null = null;
     const stream = await createSseStream(async () => {
-      const latest = await prisma.message.findFirst({
+      const rows = await prisma.message.findMany({
         where: {
           conversationId: id,
-          createdAt: { gt: lastSeen },
           deletedAt: null,
+          OR: [
+            { createdAt: { gt: lastSeen } },
+            { createdAt: lastSeen, id: { gt: lastId } },
+          ],
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: 50,
         include: {
           sender: { select: { id: true, name: true, username: true, image: true } },
         },
       });
-      if (!latest) return null;
-      lastSeen = latest.createdAt;
-      return { type: "message", payload: latest };
+      const events: RealtimeEvent[] = rows.map((message) => {
+        lastSeen = message.createdAt;
+        lastId = message.id;
+        return { type: "message", payload: message };
+      });
+      const typing = await prisma.$queryRaw<Array<{ id: string; name: string | null; username: string | null }>>`
+        SELECT u."id", u."name", u."username" FROM "TypingState" t
+        JOIN "User" u ON u."id" = t."userId"
+        JOIN "ConversationMember" cm ON cm."conversationId" = t."conversationId" AND cm."userId" = t."userId" AND cm."status" = 'ACCEPTED'
+        WHERE t."conversationId" = ${id} AND t."userId" <> ${user.id} AND t."expiresAt" > NOW()
+        ORDER BY t."expiresAt" DESC
+      `;
+      const signature = typing.map((person) => person.id).sort().join(",");
+      if (signature !== typingSignature) {
+        typingSignature = signature;
+        events.push({ type: "typing", payload: { users: typing } });
+      }
+      return events.length ? events : null;
     });
 
     return new Response(stream, {

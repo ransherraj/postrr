@@ -1,0 +1,3 @@
+CREATE TYPE "MemberStatus" AS ENUM ('PENDING', 'ACCEPTED');
+ALTER TYPE "NotificationType" ADD VALUE IF NOT EXISTS 'GROUP_INVITE';
+ALTER TABLE "ConversationMember" ADD COLUMN "status" "MemberStatus" NOT NULL DEFAULT 'ACCEPTED';

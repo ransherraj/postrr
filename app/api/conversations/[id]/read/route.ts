@@ -8,10 +8,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     assertSameOrigin(req);
     const user = await requireUser();
     const { id } = await ctx.params;
-    const member = await prisma.conversationMember.findUnique({
-      where: { conversationId_userId: { conversationId: id, userId: user.id } },
-    });
-    if (!member) throw new HttpError(403, "Not a member of this conversation");
+    const rows = await prisma.$queryRaw<Array<{ allowed: boolean }>>`
+      SELECT EXISTS(SELECT 1 FROM "ConversationMember" WHERE "conversationId" = ${id} AND "userId" = ${user.id} AND "status" = 'ACCEPTED') AS "allowed"
+    `;
+    if (!rows[0]?.allowed) throw new HttpError(403, "Not a member of this conversation");
     await prisma.conversationMember.update({
       where: { conversationId_userId: { conversationId: id, userId: user.id } },
       data: { lastReadAt: new Date() },

@@ -7,6 +7,7 @@ export async function notify(input: {
   actorId?: string | null;
   type: NotificationType;
   entityId?: string;
+  payload?: Record<string, string>;
 }) {
   if (input.userId === input.actorId) return;
   if (input.actorId && (await isRestrictedBy(input.userId, input.actorId))) return;
@@ -32,6 +33,7 @@ export async function notify(input: {
       actorId: input.actorId ?? null,
       type: input.type,
       entityId: input.entityId,
+      payload: input.payload,
     },
   });
 }
