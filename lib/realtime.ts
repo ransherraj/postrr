@@ -19,11 +19,11 @@ export const sseTransport: RealtimeTransport = {
 };
 
 export function activeTransport(): RealtimeTransport {
-  if (process.env.NEXT_PUBLIC_REALTIME === "sse") return sseTransport;
+  if (process.env.NEXT_PUBLIC_REALTIME !== "polling") return sseTransport;
   return pollingTransport;
 }
 
-export async function createSseStream(poll: () => Promise<RealtimeEvent | null>, intervalMs = 2500) {
+export async function createSseStream(poll: () => Promise<RealtimeEvent | null>, intervalMs = 250) {
   let closed = false;
   const encoder = new TextEncoder();
   return new ReadableStream({

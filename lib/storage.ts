@@ -1,6 +1,6 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { safeFilename } from "@/lib/media";
@@ -56,6 +56,17 @@ export async function writeLocalObject(key: string, body: Buffer) {
   const dest = resolveLocalPath(key);
   await mkdir(path.dirname(dest), { recursive: true });
   await writeFile(dest, body);
+}
+
+export async function deleteStoredObject(key: string) {
+  const safeKey = resolveLocalPath(key);
+  if (driver === "s3") {
+    await s3().send(new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }));
+    return;
+  }
+  try { await unlink(safeKey); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
 }
 
 export async function readObjectHead(

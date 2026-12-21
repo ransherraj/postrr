@@ -4,6 +4,7 @@ import { handleRouteError, json } from "@/lib/errors";
 import { assertSameOrigin } from "@/lib/origin";
 import { prisma } from "@/lib/prisma";
 import { sanitizeProfileInput } from "@/lib/rbac";
+import { deleteStoredObject } from "@/lib/storage";
 
 const safeHttpUrl = z
   .string()
@@ -129,6 +130,37 @@ export async function PATCH(req: Request) {
       role: updated.role,
       theme: updated.theme,
     });
+  } catch (error) {
+    return handleRouteError(error);
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    assertSameOrigin(req);
+    const user = await requireUser();
+    const keys = await prisma.$transaction(async (tx) => {
+      const [uploads, posts, memberships] = await Promise.all([
+        tx.upload.findMany({ where: { userId: user.id }, select: { key: true } }),
+        tx.post.findMany({ where: { authorId: user.id }, select: { mediaKey: true } }),
+        tx.conversationMember.findMany({ where: { userId: user.id }, select: { conversationId: true } }),
+      ]);
+      await Promise.all([
+        tx.auditLog.deleteMany({ where: { OR: [{ actorId: user.id }, { entityId: user.id }] } }),
+        tx.report.deleteMany({ where: { targetType: "USER", targetId: user.id } }),
+      ]);
+      await tx.user.delete({ where: { id: user.id } });
+      const conversationIds = memberships.map((item) => item.conversationId);
+      if (conversationIds.length) {
+        await tx.conversation.deleteMany({ where: { id: { in: conversationIds }, members: { none: {} } } });
+      }
+      return [...new Set([...uploads.map((upload) => upload.key), ...posts.flatMap((post) => post.mediaKey ? [post.mediaKey] : [])])];
+    });
+
+    // Database records are already gone; clean up associated files without making
+    // a storage outage turn a completed account deletion into a misleading failure.
+    await Promise.allSettled(keys.map((key) => deleteStoredObject(key)));
+    return json({ ok: true });
   } catch (error) {
     return handleRouteError(error);
   }

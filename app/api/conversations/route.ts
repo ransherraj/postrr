@@ -21,14 +21,10 @@ export async function GET() {
           include: {
             members: {
               include: {
-                user: { select: { id: true, name: true, username: true, image: true } },
+                user: { select: { id: true, name: true, username: true, image: true, encryptionPublicKey: true } },
               },
             },
-            messages: {
-              where: { deletedAt: null },
-              orderBy: { createdAt: "desc" },
-              take: 1,
-            },
+            messages: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { id: true, createdAt: true } },
           },
         },
       },
@@ -49,7 +45,7 @@ export async function GET() {
           type: row.conversation.type,
           title: row.conversation.title,
           members: row.conversation.members.map((member) => member.user),
-          lastMessage: row.conversation.messages[0] ?? null,
+          lastMessage: row.conversation.messages[0] ? { ...row.conversation.messages[0], body: "🔒 Encrypted message" } : null,
           unread,
           updatedAt: row.conversation.updatedAt,
         };

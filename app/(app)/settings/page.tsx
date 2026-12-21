@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Bell, Lock, Palette, Shield, User } from "lucide-react";
+import { signOut } from "next-auth/react";
 import { useGlobalLoader } from "@/components/providers";
 import { formatPostDateTime } from "@/lib/posts";
 
@@ -35,6 +36,8 @@ export default function SettingsPage() {
     muted: SafetyUser[];
   }>({ blocked: [], restricted: [], muted: [] });
   const [message, setMessage] = useState("");
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   async function load() {
     const res = await fetch("/api/me?safety=1");
@@ -103,6 +106,26 @@ export default function SettingsPage() {
     if (!u.username) return;
     await fetch(`/api/users/${u.username}/${action}`, { method: "POST" });
     await load();
+  }
+
+  async function deleteAccount() {
+    if (deleteConfirmation !== username || deleting) return;
+    setDeleting(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/me", { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) {
+        setMessage(data.error || "Could not delete your account.");
+        setDeleting(false);
+        return;
+      }
+      try { localStorage.removeItem("postrr.e2ee.rsa.v1"); } catch { /* storage may be unavailable */ }
+      await signOut({ callbackUrl: "/auth/logged-out?deleted=1" });
+    } catch {
+      setMessage("Could not reach Postrr. Your account was not deleted; please try again.");
+      setDeleting(false);
+    }
   }
 
   const tabs: { id: SettingsTab; label: string; icon: typeof User }[] = [
@@ -293,6 +316,7 @@ export default function SettingsPage() {
       )}
 
       {tab === "account" && (
+        <div className="space-y-4">
         <section className="card p-6 space-y-3 text-sm">
           <div className="flex justify-between">
             <span className="text-[var(--muted)]">Email</span>
@@ -313,6 +337,19 @@ export default function SettingsPage() {
             </div>
           )}
         </section>
+        <section className="card p-6 space-y-3 text-sm border border-red-500/30">
+          <h2 className="font-bold text-red-400">Delete account</h2>
+          <p className="text-[var(--muted)]">Your account and associated database records will be deleted immediately. This cannot be undone.</p>
+          <label className="block space-y-2">
+            <span className="text-xs text-[var(--muted)]">Type <strong>{username}</strong> to confirm.</span>
+            <input value={deleteConfirmation} onChange={(e) => setDeleteConfirmation(e.target.value)} disabled={deleting} autoComplete="off" className="w-full input-surface rounded-xl px-3 py-2.5" />
+          </label>
+          <button type="button" onClick={() => void deleteAccount()} disabled={deleting || !username || deleteConfirmation !== username} className="rounded-xl px-4 py-2.5 text-sm font-semibold bg-red-600 text-white disabled:opacity-50 disabled:cursor-not-allowed">
+            {deleting ? "Deleting account…" : "Delete my account"}
+          </button>
+          {deleting && <p role="status" className="text-xs text-[var(--muted)]">Removing your account and signing you out…</p>}
+        </section>
+        </div>
       )}
 
       {message && <p className="text-sm text-[var(--accent-2)]">{message}</p>}

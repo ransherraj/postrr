@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { requireUser } from "@/lib/session";
 import { handleRouteError, json, HttpError } from "@/lib/errors";
 import { assertSameOrigin } from "@/lib/origin";
@@ -26,19 +27,23 @@ export async function POST(req: Request) {
       name: string;
       bio?: string;
     };
-    const clash = await prisma.user.findFirst({
-      where: { username: safe.username, NOT: { id: user.id } },
-    });
-    if (clash) throw new HttpError(409, "Username already taken");
-    const updated = await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        username: safe.username,
-        name: safe.name,
-        bio: safe.bio ?? user.bio,
-        onboardingComplete: true,
-      },
-    });
+    let updated;
+    try {
+      updated = await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          username: safe.username,
+          name: safe.name,
+          bio: safe.bio ?? user.bio,
+          onboardingComplete: true,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw new HttpError(409, "Username already taken");
+      }
+      throw error;
+    }
     return json({ ok: true, username: updated.username, role: updated.role });
   } catch (error) {
     return handleRouteError(error);

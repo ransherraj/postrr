@@ -9,7 +9,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { isBlockedEitherWay } from "@/lib/visibility";
 
 const schema = z.object({
-  body: z.string().min(1).max(4000),
+  body: z.string().min(1).max(20000),
 });
 
 async function requireMember(conversationId: string, userId: string) {
@@ -76,6 +76,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       }
     }
     const body = schema.parse(await req.json());
+    let parsed: { v?: number; keys?: Record<string, string> };
+    try { parsed = JSON.parse(body.body); } catch { throw new HttpError(400, "Messages must be end-to-end encrypted"); }
+    if (parsed.v !== 1 || !parsed.keys || convo.members.some((member) => !parsed.keys?.[member.userId]) || !parsed.keys[user.id]) {
+      throw new HttpError(400, "Encrypted message is missing a recipient key");
+    }
     const message = await prisma.message.create({
       data: {
         conversationId: id,

@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { activeTransport } from "@/lib/realtime";
+import { decryptForSelf, encryptForMembers, ensureChatKey } from "@/lib/chat-crypto";
 
 type Conversation = {
   id: string;
   type: string;
   title: string | null;
   unread: number;
-  members: { id: string; name: string | null; username: string | null; image: string | null }[];
+  members: { id: string; name: string | null; username: string | null; image: string | null; encryptionPublicKey: string | null }[];
   lastMessage: { body: string; createdAt: string } | null;
 };
 
@@ -29,14 +30,17 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
   const [memberQuery, setMemberQuery] = useState("");
   const [error, setError] = useState("");
 
+  useEffect(() => { void ensureChatKey().catch((e) => setError(e.message)); }, []);
+
   const loadConvos = useCallback(async () => {
+    await ensureChatKey();
     const res = await fetch("/api/conversations");
     if (!res.ok) return;
     const data = await res.json();
     const list: Conversation[] = data.items ?? [];
     setItems(list);
     setActive((prev) => prev ?? list[0]?.id ?? null);
-  }, []);
+  }, [selfId]);
 
   const loadMessages = useCallback(async (id: string) => {
     const res = await fetch(`/api/conversations/${id}/messages`, {
@@ -44,13 +48,14 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     });
     if (!res.ok) return;
     const data = await res.json();
-    setMessages(data.items ?? []);
+    const decrypted = await Promise.all((data.items ?? []).map(async (m: Message) => ({ ...m, body: await decryptForSelf(m.body, selfId) })));
+    setMessages(decrypted);
     await fetch(`/api/conversations/${id}/read`, {
       method: "POST",
       headers: { "x-silent": "1" },
     });
     setItems((prev) => prev.map((c) => (c.id === id ? { ...c, unread: 0 } : c)));
-  }, []);
+  }, [selfId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -70,9 +75,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
       source.onmessage = (event) => {
         const parsed = JSON.parse(event.data);
         if (parsed.type === "message" && parsed.payload?.id) {
-          setMessages((prev) =>
-            prev.some((m) => m.id === parsed.payload.id) ? prev : [...prev, parsed.payload],
-          );
+          void decryptForSelf(parsed.payload.body, selfId).then((body) => setMessages((prev) => prev.some((m) => m.id === parsed.payload.id) ? prev : [...prev, { ...parsed.payload, body }]));
         }
       };
       return () => {
@@ -87,24 +90,34 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
       clearTimeout(initial);
       clearInterval(timer);
     };
-  }, [active, loadMessages]);
+  }, [active, loadMessages, selfId]);
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
     if (!active || !draft.trim()) return;
     setError("");
+    const convo = items.find((item) => item.id === active);
+    if (!convo) return;
+    let encrypted: string;
+    try { encrypted = await encryptForMembers(draft.trim(), convo.members, selfId); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not encrypt message"); return; }
+    const clearDraft = draft;
+    const optimistic: Message = { id: `local-${Date.now()}`, body: clearDraft.trim(), createdAt: new Date().toISOString(), senderId: selfId, sender: { name: null, username: "you" } };
+    setMessages((prev) => [...prev, optimistic]);
+    setDraft("");
     const res = await fetch(`/api/conversations/${active}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: draft }),
+      body: JSON.stringify({ body: encrypted }),
     });
     const message = await res.json();
     if (!res.ok) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      setDraft(clearDraft);
       setError(message.error || "Could not send message");
       return;
     }
-    setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
-    setDraft("");
+    setMessages((prev) => prev.map((m) => m.id === optimistic.id ? { ...message, body: optimistic.body } : m));
     void loadConvos();
   }
 
