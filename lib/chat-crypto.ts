@@ -1,6 +1,7 @@
 "use client";
 
 const STORAGE_KEY = "postrr.e2ee.rsa.v1";
+const registeredKeys = new Map<string, Promise<void>>();
 type KeyBundle = { publicKey: string; privateKey: string };
 export type EncryptedBody = { v: 1; iv: string; ciphertext: string; keys: Record<string, string>; clientId?: string };
 
@@ -23,10 +24,20 @@ async function getKeys(): Promise<KeyBundle> {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(keys));
   return keys;
 }
-export async function ensureChatKey() {
-  const keys = await getKeys();
-  const res = await fetch("/api/me/encryption-key", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ publicKey: keys.publicKey }) });
-  if (!res.ok) throw new Error("Could not register your chat encryption key");
+export function ensureChatKey(userId: string) {
+  const existing = registeredKeys.get(userId);
+  if (existing) return existing;
+  const registration = (async () => {
+    const keys = await getKeys();
+    const marker = `postrr.e2ee.registered.${userId}`;
+    if (localStorage.getItem(marker) === keys.publicKey) return;
+    const res = await fetch("/api/me/encryption-key", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ publicKey: keys.publicKey }) });
+    if (!res.ok) throw new Error("Could not register your chat encryption key");
+    localStorage.setItem(marker, keys.publicKey);
+  })();
+  registeredKeys.set(userId, registration);
+  void registration.catch(() => registeredKeys.delete(userId));
+  return registration;
 }
 export async function encryptForMembers(plaintext: string, members: { id: string; encryptionPublicKey: string | null }[], selfId: string, clientId?: string): Promise<string> {
   const self = await getKeys();

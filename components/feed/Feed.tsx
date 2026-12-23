@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
 import { ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import { PostCard, type PostCardData } from "@/components/feed/PostCard";
 import { formatPostDateTime, formatRelativeTime } from "@/lib/posts";
@@ -34,13 +35,9 @@ export function StoryBar() {
           <span className="text-[11px] font-medium truncate w-full text-center">Your story</span>
         </Link>
         {stories.map((story, idx) => (
-          <button
-            key={story.id}
-            type="button"
-            onClick={() => setActiveIdx(idx)}
-            className="flex flex-col items-center gap-1.5 shrink-0 w-16 group"
-          >
-            <div className="story-ring rounded-full transition-transform group-hover:scale-105">
+          <div key={story.id} className="flex flex-col items-center gap-1.5 shrink-0 w-16 group">
+            <div className="relative story-ring rounded-full transition-transform group-hover:scale-105">
+              <Link href={`/u/${story.author.username}`} aria-label={`Open @${story.author.username}'s profile`} className="block rounded-full">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={
@@ -50,11 +47,13 @@ export function StoryBar() {
                 alt=""
                 className="w-14 h-14 rounded-full object-cover ring-2 ring-[var(--bg-raised)]"
               />
+              </Link>
+              <button type="button" onClick={() => setActiveIdx(idx)} aria-label={`View @${story.author.username}'s story`} className="absolute -bottom-1 -right-1 rounded-full bg-[var(--accent)] text-[#140700] text-[9px] font-bold px-1.5 py-0.5 ring-2 ring-[var(--bg-raised)]">View</button>
             </div>
-            <span className="text-[11px] truncate w-full text-center text-[var(--muted)]">
+            <Link href={`/u/${story.author.username}`} className="text-[11px] truncate w-full text-center text-[var(--muted)] hover:text-[var(--accent-2)]">
               @{story.author.username}
-            </span>
-          </button>
+            </Link>
+          </div>
         ))}
         {stories.length === 0 && (
           <p className="text-xs text-[var(--muted)] px-2">
@@ -74,6 +73,7 @@ export function StoryBar() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2.5 p-4 bg-gradient-to-b from-black/80 to-transparent absolute inset-x-0 top-0 z-10">
+              <Link href={`/u/${current.author.username}`} className="shrink-0 rounded-full">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={
@@ -83,8 +83,9 @@ export function StoryBar() {
                 alt=""
                 className="w-9 h-9 rounded-full object-cover"
               />
+              </Link>
               <div className="min-w-0 flex-1 text-white">
-                <p className="text-xs font-semibold truncate">@{current.author.username}</p>
+                <Link href={`/u/${current.author.username}`} className="text-xs font-semibold truncate hover:underline">@{current.author.username}</Link>
                 <p className="text-[10px] opacity-75">
                   {formatRelativeTime(current.createdAt)} · {formatPostDateTime(current.createdAt)}
                 </p>
@@ -105,6 +106,7 @@ export function StoryBar() {
                   autoPlay
                   controls
                   playsInline
+                  preload="metadata"
                   className="max-h-[60vh] w-full rounded-2xl object-contain"
                 />
               ) : current.mediaUrl && current.mediaType === "IMAGE" ? (
@@ -150,6 +152,8 @@ export function StoryBar() {
 }
 
 export function Feed({ tab = "home" }: { tab?: FeedTab }) {
+  const { data: session } = useSession();
+  const viewerKey = session?.user?.id ?? "guest";
   const [items, setItems] = useState<PostCardData[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -161,7 +165,11 @@ export function Feed({ tab = "home" }: { tab?: FeedTab }) {
     const res = await fetch(`/api/posts?${params.toString()}`);
     if (res.ok) {
       const data = await res.json();
-      setItems((prev) => (replace ? data.items ?? [] : [...prev, ...(data.items ?? [])]));
+      setItems((prev) => {
+        const updated = replace ? data.items ?? [] : [...prev, ...(data.items ?? [])];
+        if (!next) { try { sessionStorage.setItem(`postrr.feed.${viewerKey}.${tab}`, JSON.stringify({ items: updated, nextCursor: data.nextCursor ?? null })); } catch { /* cache is optional */ } }
+        return updated;
+      });
       setCursor(data.nextCursor ?? null);
     }
     setLoading(false);
@@ -169,6 +177,18 @@ export function Feed({ tab = "home" }: { tab?: FeedTab }) {
 
   useEffect(() => {
     let active = true;
+    const cacheKey = `postrr.feed.${viewerKey}.${tab}`;
+    const cacheTimer = window.setTimeout(() => {
+      try {
+        const cached = sessionStorage.getItem(cacheKey);
+        if (cached && active) {
+          const data = JSON.parse(cached) as { items?: PostCardData[]; nextCursor?: string | null };
+          setItems(data.items ?? []);
+          setCursor(data.nextCursor ?? null);
+          setLoading(false);
+        }
+      } catch { /* storage may be disabled */ }
+    }, 0);
     fetch(`/api/posts?tab=${encodeURIComponent(tab)}`)
       .then((res) => (res.ok ? res.json() : { items: [], nextCursor: null }))
       .then((data) => {
@@ -176,14 +196,16 @@ export function Feed({ tab = "home" }: { tab?: FeedTab }) {
         setItems(data.items ?? []);
         setCursor(data.nextCursor ?? null);
         setLoading(false);
+        try { sessionStorage.setItem(cacheKey, JSON.stringify(data)); } catch { /* cache is optional */ }
       })
       .catch(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
+      window.clearTimeout(cacheTimer);
     };
-  }, [tab]);
+  }, [tab, viewerKey]);
 
   return (
     <div className={tab === "reels" ? "grid sm:grid-cols-2 gap-4" : "space-y-4"}>

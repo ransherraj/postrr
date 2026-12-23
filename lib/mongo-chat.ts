@@ -51,3 +51,15 @@ export async function countUnreadMessages(conversationId: string, userId: string
 export async function lastChatMessage(conversationId: string) {
   return (await messagesCollection()).findOne({ conversationId, deletedAt: null }, { sort: { createdAt: -1, _id: -1 } });
 }
+
+export async function chatSummaries(rows: Array<{ conversationId: string; lastReadAt: Date }>, userId: string) {
+  if (!rows.length) return new Map<string, { lastMessage: MongoMessage; unread: number }>();
+  const branches = rows.map((row) => ({ case: { $eq: ["$conversationId", row.conversationId] }, then: row.lastReadAt }));
+  const summaries = await (await messagesCollection()).aggregate<{ _id: string; last: MongoMessage; unread: number }>([
+    { $match: { conversationId: { $in: rows.map((row) => row.conversationId) }, deletedAt: null } },
+    { $set: { readAt: { $switch: { branches, default: new Date(0) } } } },
+    { $sort: { createdAt: -1, _id: -1 } },
+    { $group: { _id: "$conversationId", last: { $first: "$$ROOT" }, unread: { $sum: { $cond: [{ $and: [{ $gt: ["$createdAt", "$readAt"] }, { $ne: ["$senderId", userId] }] }, 1, 0] } } } },
+  ]).toArray();
+  return new Map(summaries.map((item) => [item._id, { lastMessage: item.last, unread: item.unread }]));
+}

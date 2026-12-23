@@ -53,7 +53,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ username: stri
         await tx.notification.deleteMany({ where: { type: "FOLLOW_REQUEST", entityId: pending.id } });
       }
     });
-    await notify({ userId: target.id, actorId: user.id, type: "FOLLOW", entityId: user.id });
+    void notify({ userId: target.id, actorId: user.id, type: "FOLLOW", entityId: user.id }).catch(() => {});
     return json({ following: true, requested: false });
   } catch (error) {
     return handleRouteError(error);

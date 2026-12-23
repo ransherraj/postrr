@@ -15,12 +15,23 @@ const safeHttpUrl = z
     "Must start with http:// or https://",
   );
 
+const socialLinksSchema = z.object({
+  instagram: safeHttpUrl.optional(),
+  linkedin: safeHttpUrl.optional(),
+  x: safeHttpUrl.optional(),
+  youtube: safeHttpUrl.optional(),
+  github: safeHttpUrl.optional(),
+  tiktok: safeHttpUrl.optional(),
+});
+
 const patchSchema = z.object({
   username: z.string().min(3).max(24).regex(/^[a-z0-9_]+$/).optional(),
   name: z.string().min(1).max(80).optional(),
   bio: z.string().max(280).optional(),
   location: z.string().max(120).optional(),
   website: safeHttpUrl.optional(),
+  designation: z.string().max(120).optional(),
+  socialLinks: socialLinksSchema.optional(),
   image: z
     .string()
     .url()
@@ -49,6 +60,8 @@ export async function GET(req: Request) {
       bio: user.bio,
       location: user.location,
       website: user.website,
+      designation: user.designation,
+      socialLinks: user.socialLinks,
       image: user.image,
       role: user.role,
       onboardingComplete: user.onboardingComplete,
@@ -108,6 +121,8 @@ export async function PATCH(req: Request) {
         bio: typeof safe.bio === "string" ? safe.bio : undefined,
         location: typeof safe.location === "string" ? safe.location : undefined,
         website: typeof safe.website === "string" ? safe.website : undefined,
+        designation: typeof safe.designation === "string" ? safe.designation : undefined,
+        socialLinks: parsed.socialLinks ? JSON.parse(JSON.stringify(parsed.socialLinks)) as Prisma.InputJsonValue : undefined,
         image: typeof safe.image === "string" ? safe.image : undefined,
         isPrivate: typeof safe.isPrivate === "boolean" ? safe.isPrivate : undefined,
         allowMessagesFrom:

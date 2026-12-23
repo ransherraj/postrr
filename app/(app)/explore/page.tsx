@@ -52,26 +52,24 @@ export default function ExplorePage() {
       {trending.reels.length > 0 && (
         <section className="space-y-3">
           <h2 className="text-lg font-bold flex items-center gap-2">
-            <Film className="w-5 h-5 text-pink-400" /> Famous Reels
+            <Film className="w-5 h-5 text-pink-400" /> Trending Reels
           </h2>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {trending.reels.map((r) => (
-              <Link
-                key={r.id}
-                href={`/p/${r.id}`}
-                className="relative rounded-2xl overflow-hidden aspect-[9/14] bg-black border border-[var(--line)] group"
-              >
+            {trending.reels.slice(0, 5).map((r) => (
+              <div key={r.id} className="relative rounded-2xl overflow-hidden aspect-[9/14] bg-black border border-[var(--line)] group">
+                <Link href={`/p/${r.id}`} aria-label={`Open reel by @${r.author.username}`} className="absolute inset-0">
                 {r.mediaUrl && (
-                  <video src={r.mediaUrl} muted playsInline className="w-full h-full object-cover" />
+                  <video src={r.mediaUrl} muted playsInline preload="none" className="w-full h-full object-cover" />
                 )}
+                </Link>
                 <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/90 to-transparent text-white space-y-0.5">
-                  <p className="text-xs font-semibold truncate">@{r.author.username}</p>
+                  <Link href={`/u/${r.author.username}`} className="relative text-xs font-semibold truncate hover:underline">@{r.author.username}</Link>
                   <p className="text-[11px] line-clamp-1 opacity-85">{r.caption}</p>
                   <p className="text-[10px] opacity-70">
                     {r.likeCount} likes · {r.views ?? 0} views
                   </p>
                 </div>
-              </Link>
+              </div>
             ))}
           </div>
         </section>

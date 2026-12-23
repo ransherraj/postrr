@@ -23,6 +23,10 @@ type Profile = {
     bio?: string;
     location?: string;
     website?: string;
+    designation?: string;
+    email?: string | null;
+    role?: string;
+    socialLinks?: Record<string, string> | null;
     image?: string;
     isPrivate?: boolean;
     createdAt?: string;
@@ -72,9 +76,16 @@ export default function ProfilePage() {
   }, [params.username]);
 
   async function act(path: "follow" | "block" | "mute" | "restrict") {
+    const previous = data;
+    if (path === "follow" && data) {
+      const requestFlow = Boolean(data.user.isPrivate && !data.viewer.following);
+      setData({ ...data, viewer: { ...data.viewer, following: requestFlow ? false : !data.viewer.following, followRequested: requestFlow ? !data.viewer.followRequested : false }, user: { ...data.user, counts: { ...data.user.counts, followers: requestFlow ? data.user.counts.followers : data.user.counts.followers + (data.viewer.following ? -1 : 1) } } });
+      setFeedback(requestFlow ? (data.viewer.followRequested ? "Cancelling request…" : "Sending request…") : data.viewer.following ? "Unfollowing…" : "Following…");
+    }
     const res = await fetch(`/api/users/${params.username}/${path}`, { method: "POST" });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
+      if (path === "follow" && previous) setData(previous);
       setFeedback(payload.error || "Action failed");
       return;
     }
@@ -97,7 +108,7 @@ export default function ProfilePage() {
                 ? "Follow request cancelled."
                 : "",
     );
-    await load();
+    if (path !== "follow") await load();
   }
 
   async function startDirect() {
@@ -154,10 +165,13 @@ export default function ProfilePage() {
                 )}
               </div>
               <p className="text-sm text-[var(--muted)]">@{data.user.username}</p>
+              {data.user.designation && <p className="mt-1 text-sm font-medium text-[var(--accent-2)]">{data.user.designation}</p>}
             </div>
           </div>
 
           {data.user.bio && <p className="text-sm leading-relaxed">{data.user.bio}</p>}
+
+          {(data.user.website || Object.values(data.user.socialLinks ?? {}).some(Boolean)) && <div className="flex flex-wrap gap-2">{data.user.website && <a href={data.user.website} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs text-[var(--accent-2)] hover:bg-[var(--bg-hover)]"><ExternalLink className="w-3 h-3" /> Website</a>}{Object.entries(data.user.socialLinks ?? {}).filter(([, url]) => Boolean(url)).map(([network, url]) => <a key={network} href={url} target="_blank" rel="noreferrer" className="rounded-full border border-[var(--line)] px-3 py-1.5 text-xs capitalize hover:bg-[var(--bg-hover)]">{network}</a>)}</div>}
 
           <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--muted)]">
             {data.user.location && (
@@ -191,6 +205,7 @@ export default function ProfilePage() {
               <span className="text-[var(--muted)]">following</span>
             </button>
           </div>
+          {data.viewer.isSelf && <div className="flex flex-wrap items-center gap-3 border-t border-[var(--line)] pt-4 text-xs text-[var(--muted)]"><span>{data.user.email}</span>{data.user.role && <span>Account role: {data.user.role}</span>}<Link href="/settings" className="ml-auto accent-btn rounded-xl px-4 py-2 text-xs">Edit profile & settings</Link></div>}
 
           {!data.viewer.isSelf && (
             <div className="flex flex-wrap gap-2">

@@ -74,10 +74,10 @@ export default function NotificationsPage() {
           const groupInvite = item.payload?.kind === "GROUP_INVITE";
           const text = groupInvite ? "invited you to a group" : item.type === "MESSAGE" ? "sent you a message" : item.type === "FOLLOW_REQUEST" ? "requested to follow you" : item.type === "FOLLOW" ? "followed you" : item.type.toLowerCase();
           const href = item.type === "MESSAGE" ? `/messages${item.entityId ? `?conversation=${encodeURIComponent(item.entityId)}` : ""}` : item.actor?.username ? `/u/${item.actor.username}` : "/notifications";
-          return <Link key={item.id} href={href} className="card p-4 block hover:bg-[var(--bg-hover)]">
-            <p className="text-sm"><span className="font-semibold">{who}</span> {text}</p>
+          return <div key={item.id} className="card p-4 hover:bg-[var(--bg-hover)]">
+            <p className="text-sm">{item.actor?.username ? <Link href={`/u/${item.actor.username}`} className="font-semibold hover:underline">{who}</Link> : <span className="font-semibold">{who}</span>} {item.type === "MESSAGE" ? <Link href={href} className="hover:underline">{text}</Link> : <span>{text}</span>}</p>
             <p className="text-xs text-[var(--muted)] mt-1">{new Date(item.createdAt).toLocaleString()}</p>
-          </Link>;
+          </div>;
         })}
         {items.length === 0 && requests.length === 0 && <p className="text-sm text-[var(--muted)]">You are caught up.</p>}
       </section>

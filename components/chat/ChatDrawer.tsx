@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { activeTransport } from "@/lib/realtime";
 import { decryptForSelf, encryptedClientId, encryptForMembers, ensureChatKey } from "@/lib/chat-crypto";
 import { Check, CheckCheck, ImagePlus, MessageCircle, Plus, Search, Send, Users, X } from "lucide-react";
@@ -57,7 +58,10 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     : otherMember ? personTitle(otherMember) : "Conversation";
 
   const loadConvos = useCallback(async () => {
-    await ensureChatKey();
+    // Register the device key alongside conversation loading. Existing devices
+    // skip the registration request entirely, and a cold key setup no longer
+    // blocks the inbox list from rendering.
+    void ensureChatKey(selfId).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not register chat encryption"));
     const [res, inviteRes] = await Promise.all([
       fetch("/api/conversations", { headers: { "x-silent": "1" } }),
       fetch("/api/me/group-invites", { headers: { "x-silent": "1" } }),
@@ -70,7 +74,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
       setActive((prev) => prev && list.some((item) => item.id === prev) ? prev : requested && list.some((item) => item.id === requested) ? requested : list[0]?.id ?? null);
     }
     if (inviteRes.ok) setInvites((await inviteRes.json()).items ?? []);
-  }, []);
+  }, [selfId]);
 
   const loadMessages = useCallback(async (id: string) => {
     setLoadingMessages(true);
@@ -280,9 +284,11 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
           </label>
           {personQuery && <div className="max-h-48 overflow-y-auto space-y-1">
             {searching && <p className="p-2 text-xs text-[var(--muted)]">Searching people…</p>}
-            {!searching && people.map((person) => <button key={person.id} onClick={() => void startDirect(person)} className="w-full flex items-center gap-3 p-2 rounded-xl text-left hover:bg-[var(--bg-hover)]">
-              <Avatar person={person} size="sm" /><span className="min-w-0 flex-1"><strong className="block text-xs truncate">{personTitle(person)}</strong><span className="block text-[11px] text-[var(--muted)] truncate">@{person.username}</span></span><MessageCircle className="w-4 h-4 text-[var(--accent)]" />
-            </button>)}
+            {!searching && people.map((person) => <div key={person.id} className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-[var(--bg-hover)]">
+              <Link href={`/u/${person.username}`} aria-label={`Open @${person.username}'s profile`}><Avatar person={person} size="sm" /></Link>
+              <Link href={`/u/${person.username}`} className="min-w-0 flex-1"><strong className="block text-xs truncate hover:underline">{personTitle(person)}</strong><span className="block text-[11px] text-[var(--muted)] truncate">@{person.username}</span></Link>
+              <button type="button" onClick={() => void startDirect(person)} aria-label={`Message @${person.username}`} className="rounded-lg p-2 hover:bg-[var(--bg-hover)]"><MessageCircle className="w-4 h-4 text-[var(--accent)]" /></button>
+            </div>)}
             {!searching && people.length === 0 && <p className="p-2 text-xs text-[var(--muted)]">No people found.</p>}
           </div>}
         </div>
@@ -290,18 +296,18 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
           <p className="px-1 text-[11px] uppercase tracking-wide font-semibold text-[var(--accent-2)]">Group invitations</p>
           {invites.map((invite) => <div key={invite.id} className="rounded-xl bg-white/5 p-3">
             <p className="text-sm font-semibold truncate">{invite.title || "Group chat"}</p>
-            <p className="text-[11px] text-[var(--muted)]">Invited by {invite.members.find((member) => member.id !== selfId)?.username ? `@${invite.members.find((member) => member.id !== selfId)?.username}` : "a member"}</p>
+            <p className="text-[11px] text-[var(--muted)]">Invited by {invite.members.find((member) => member.id !== selfId)?.username ? <Link href={`/u/${invite.members.find((member) => member.id !== selfId)?.username}`} className="hover:underline">@{invite.members.find((member) => member.id !== selfId)?.username}</Link> : "a member"}</p>
             <div className="flex gap-2 mt-2"><button onClick={() => void respondInvite(invite.id, "accept")} className="accent-btn rounded-lg px-3 py-1.5 text-[11px]">Join group</button><button onClick={() => void respondInvite(invite.id, "decline")} className="rounded-lg border border-[var(--line)] px-3 py-1.5 text-[11px]">Decline</button></div>
           </div>)}
         </div>}
         <div className="flex-1 overflow-y-auto p-2 space-y-1 max-h-[38vh] lg:max-h-none">
           {items.map((convo) => {
             const person = convo.members.find((member) => member.id !== selfId);
-            return <button key={convo.id} type="button" onClick={() => setActive(convo.id)} className={`w-full rounded-2xl p-3 flex items-center gap-3 text-left transition ${active === convo.id ? "bg-[var(--bg-hover)] ring-1 ring-[var(--line)]" : "hover:bg-white/5"}`}>
-              <Avatar person={person} />
-              <span className="min-w-0 flex-1"><span className="flex items-center gap-2"><strong className="truncate text-sm">{convo.type === "GROUP" ? convo.title || "Group chat" : person ? personTitle(person) : "Direct chat"}</strong>{convo.type === "GROUP" && <Users className="w-3 h-3 text-[var(--muted)] shrink-0" />}</span><span className="block truncate text-xs text-[var(--muted)]">{convo.lastMessage?.body || (convo.type === "GROUP" ? `${convo.members.length} members · Say hello` : `@${person?.username || "member"}`)}</span></span>
-              {convo.unread > 0 && <span className="min-w-5 h-5 px-1 rounded-full bg-[var(--accent)] text-[#140700] text-[10px] font-bold grid place-items-center">{convo.unread > 99 ? "99+" : convo.unread}</span>}
-            </button>;
+            return <div key={convo.id} className={`w-full rounded-2xl p-3 flex items-center gap-3 transition ${active === convo.id ? "bg-[var(--bg-hover)] ring-1 ring-[var(--line)]" : "hover:bg-white/5"}`}>
+              {person?.username ? <Link href={`/u/${person.username}`} aria-label={`Open @${person.username}'s profile`}><Avatar person={person} /></Link> : <Avatar person={person} />}
+              <span className="min-w-0 flex-1">{convo.type === "GROUP" ? <strong className="block truncate text-sm">{convo.title || "Group chat"} <Users className="inline w-3 h-3 text-[var(--muted)]" /></strong> : person?.username ? <Link href={`/u/${person.username}`} className="block truncate text-sm font-semibold hover:text-[var(--accent-2)] hover:underline">{personTitle(person)}</Link> : <strong className="block truncate text-sm">Direct chat</strong>}<span className="block truncate text-xs text-[var(--muted)]">{convo.lastMessage?.body || (convo.type === "GROUP" ? `${convo.members.length} members · Say hello` : `@${person?.username || "member"}`)}</span></span>
+              <button type="button" onClick={() => setActive(convo.id)} aria-label={`Open ${convo.type === "GROUP" ? convo.title || "group chat" : personTitle(person ?? { id: "", name: "direct chat", username: null, image: null })}`} className="relative rounded-xl p-2 hover:bg-[var(--bg-hover)]"><MessageCircle className="w-4 h-4" />{convo.unread > 0 && <span className="absolute -right-1 -top-1 min-w-4 h-4 px-1 rounded-full bg-[var(--accent)] text-[#140700] text-[9px] font-bold grid place-items-center">{convo.unread > 99 ? "99+" : convo.unread}</span>}</button>
+            </div>;
           })}
           {items.length === 0 && invites.length === 0 && <div className="p-5 text-center"><MessageCircle className="w-8 h-8 mx-auto text-[var(--muted)] mb-2" /><p className="text-sm font-medium">Your inbox is ready</p><p className="mt-1 text-xs text-[var(--muted)]">Search for someone above to start a one-to-one chat.</p></div>}
         </div>
@@ -310,17 +316,17 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
       <section className="flex flex-col min-h-[56vh] lg:min-h-[72vh] min-w-0">
         {activeConversation ? <>
           <header className="px-4 py-3 border-b border-[var(--line)] flex items-center gap-3">
-            <Avatar person={otherMember} size="sm" />
-            <div className="min-w-0 flex-1"><h2 className="font-semibold text-sm truncate">{conversationName}</h2><p className="text-[11px] text-[var(--muted)]">{typingUsers.length ? `${typingUsers.map((person) => person.username ? `@${person.username}` : personTitle(person)).join(", ")} ${typingUsers.length === 1 ? "is" : "are"} typing…` : `${activeConversation.type === "GROUP" ? `${activeConversation.members.length} members` : otherMember?.username ? `@${otherMember.username}` : "One-to-one encrypted chat"} · End-to-end encrypted`}</p></div>
+            {otherMember?.username ? <Link href={`/u/${otherMember.username}`} aria-label={`Open @${otherMember.username}'s profile`}><Avatar person={otherMember} size="sm" /></Link> : <Avatar person={otherMember} size="sm" />}
+            <div className="min-w-0 flex-1">{activeConversation.type === "DIRECT" && otherMember?.username ? <Link href={`/u/${otherMember.username}`} className="font-semibold text-sm truncate hover:text-[var(--accent-2)] hover:underline">{conversationName}</Link> : <h2 className="font-semibold text-sm truncate">{conversationName}</h2>}<p className="text-[11px] text-[var(--muted)]">{typingUsers.length ? `${typingUsers.map((person) => person.username ? `@${person.username}` : personTitle(person)).join(", ")} ${typingUsers.length === 1 ? "is" : "are"} typing…` : `${activeConversation.type === "GROUP" ? `${activeConversation.members.length} members` : otherMember?.username ? `@${otherMember.username}` : "One-to-one encrypted chat"} · End-to-end encrypted`}</p></div>
             {activeConversation.type === "GROUP" && <Users className="w-4 h-4 text-[var(--muted)]" />}
           </header>
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3" aria-live="polite">
             {loadingMessages && messages.length === 0 && <div className="h-full grid place-items-center text-sm text-[var(--muted)]">Opening encrypted chat…</div>}
-            {!loadingMessages && messages.length === 0 && <div className="min-h-48 grid place-items-center text-center"><div><Avatar person={otherMember} size="lg" /><h3 className="mt-3 font-semibold">Start the conversation</h3><p className="mt-1 text-sm text-[var(--muted)]">Say hello to {activeConversation.type === "GROUP" ? "the group" : personTitle(otherMember || { id: "", name: "your friend", username: null, image: null })}.</p></div></div>}
+            {!loadingMessages && messages.length === 0 && <div className="min-h-48 grid place-items-center text-center"><div>{otherMember?.username ? <Link href={`/u/${otherMember.username}`} aria-label={`Open @${otherMember.username}'s profile`}><Avatar person={otherMember} size="lg" /></Link> : <Avatar person={otherMember} size="lg" />}<h3 className="mt-3 font-semibold">Start the conversation</h3><p className="mt-1 text-sm text-[var(--muted)]">Say hello to {activeConversation.type === "GROUP" ? "the group" : personTitle(otherMember || { id: "", name: "your friend", username: null, image: null })}.</p></div></div>}
             {messages.map((message) => {
               const mine = message.senderId === selfId;
               return <div key={message.id} className={`max-w-[86%] sm:max-w-[72%] ${mine ? "ml-auto" : "mr-auto"}`}>
-                {!mine && activeConversation.type === "GROUP" && <p className="px-2 mb-1 text-[10px] text-[var(--muted)]">@{message.sender.username}</p>}
+                {!mine && activeConversation.type === "GROUP" && message.sender.username && <Link href={`/u/${message.sender.username}`} className="block px-2 mb-1 text-[10px] text-[var(--muted)] hover:underline">@{message.sender.username}</Link>}
                 <div className={`rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${mine ? "bg-[var(--accent)] text-[#140700] rounded-br-md" : "bg-white/8 rounded-bl-md"}`}>{(() => { try { const parsed = JSON.parse(message.body); if (parsed?.text !== undefined) return <>{parsed.text}{parsed.image && <img src={parsed.image} alt="Shared in chat" className="mt-2 max-h-64 max-w-full rounded-xl object-contain" />}</>; } catch {} return message.body; })()}</div>
                 <p className={`mt-1 px-1 flex items-center gap-1 text-[10px] text-[var(--muted)] ${mine ? "justify-end" : ""}`}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{mine && (message.readBy?.length ? <CheckCheck className="w-3 h-3 text-sky-400" aria-label="Seen" /> : message.id.startsWith("local-") ? <Check className="w-3 h-3" aria-label="Sending" /> : <CheckCheck className="w-3 h-3" aria-label="Delivered" />)}</p>
               </div>;
@@ -335,7 +341,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
           </form>
           <p className="px-4 pb-2 text-[10px] text-[var(--muted)]">Enter to send · Shift + Enter for a new line</p>
         </> : <div className="flex-1 grid place-items-center p-8 text-center">
-          <div><span className="mx-auto w-16 h-16 rounded-3xl bg-white/5 grid place-items-center"><MessageCircle className="w-7 h-7 text-[var(--accent)]" /></span><h2 className="display mt-4 text-2xl font-bold">A little less feed, a little more you</h2><p className="mt-2 max-w-sm text-sm text-[var(--muted)]">Pick a chat or find someone to start a private conversation. Groups are optional and invite-only.</p></div>
+          <div><span className="mx-auto w-16 h-16 rounded-3xl bg-white/5 grid place-items-center"><MessageCircle className="w-7 h-7 text-[var(--accent)]" /></span><h2 className="display mt-4 text-2xl font-bold">{searchParams.get("share") ? "Choose a chat to share" : "A little less feed, a little more you"}</h2><p className="mt-2 max-w-sm text-sm text-[var(--muted)]">{searchParams.get("share") ? "Select a conversation on the left. The share link will be ready in the message box; press Send to share it." : "Pick a chat or find someone to start a private conversation. Groups are optional and invite-only."}</p></div>
         </div>}
       </section>
 
@@ -344,8 +350,8 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
           <header className="flex justify-between items-start gap-3"><div><h2 id="new-group-title" className="display text-xl font-bold">Create a group</h2><p className="text-xs text-[var(--muted)] mt-1">People must accept your invitation before joining.</p></div><button type="button" onClick={() => setGroupOpen(false)} aria-label="Close"><X className="w-4 h-4" /></button></header>
           <input value={groupTitle} onChange={(e) => setGroupTitle(e.target.value)} placeholder="Group name" maxLength={80} className="w-full input-surface rounded-xl px-3 py-2.5 text-sm" />
           <label className="relative block"><Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--muted)]" /><input value={groupQuery} onChange={(e) => setGroupQuery(e.target.value)} placeholder="Search people to invite" className="w-full input-surface rounded-xl pl-9 pr-3 py-2.5 text-sm" /></label>
-          {selectedPeople.length > 0 && <div className="flex flex-wrap gap-2">{selectedPeople.map((person) => <button type="button" key={person.id} onClick={() => setSelectedPeople((prev) => prev.filter((item) => item.id !== person.id))} className="rounded-full bg-[var(--bg-hover)] border border-[var(--line)] px-3 py-1.5 text-xs flex items-center gap-1.5">@{person.username}<X className="w-3 h-3" /></button>)}</div>}
-          {groupPeople.length > 0 && <div className="max-h-48 overflow-y-auto space-y-1">{groupPeople.map((person) => <button type="button" key={person.id} onClick={() => { setSelectedPeople((prev) => [...prev, person]); setGroupQuery(""); }} className="w-full text-left flex items-center gap-3 p-2 rounded-xl hover:bg-[var(--bg-hover)]"><Avatar person={person} size="sm" /><span><strong className="block text-xs">{personTitle(person)}</strong><span className="text-[11px] text-[var(--muted)]">@{person.username}</span></span><Plus className="ml-auto w-4 h-4" /></button>)}</div>}
+          {selectedPeople.length > 0 && <div className="flex flex-wrap gap-2">{selectedPeople.map((person) => <span key={person.id} className="rounded-full bg-[var(--bg-hover)] border border-[var(--line)] pl-3 pr-1 py-1.5 text-xs inline-flex items-center gap-1.5"><Link href={`/u/${person.username}`} className="hover:underline">@{person.username}</Link><button type="button" onClick={() => setSelectedPeople((prev) => prev.filter((item) => item.id !== person.id))} aria-label={`Remove @${person.username}`} className="p-1"><X className="w-3 h-3" /></button></span>)}</div>}
+          {groupPeople.length > 0 && <div className="max-h-48 overflow-y-auto space-y-1">{groupPeople.map((person) => <div key={person.id} className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-[var(--bg-hover)]"><Link href={`/u/${person.username}`} aria-label={`Open @${person.username}'s profile`}><Avatar person={person} size="sm" /></Link><Link href={`/u/${person.username}`} className="min-w-0 flex-1"><strong className="block text-xs hover:underline">{personTitle(person)}</strong><span className="text-[11px] text-[var(--muted)]">@{person.username}</span></Link><button type="button" aria-label={`Invite @${person.username}`} onClick={() => { setSelectedPeople((prev) => [...prev, person]); setGroupQuery(""); }} className="rounded-lg p-2 hover:bg-[var(--bg-hover)]"><Plus className="w-4 h-4" /></button></div>)}</div>}
           {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
           <footer className="flex justify-end gap-2"><button type="button" onClick={() => setGroupOpen(false)} className="rounded-xl border border-[var(--line)] px-4 py-2 text-sm">Cancel</button><button disabled={!selectedPeople.length || creatingGroup} className="accent-btn rounded-xl px-4 py-2 text-sm disabled:opacity-50">{creatingGroup ? "Sending invites…" : `Create & invite${selectedPeople.length ? ` (${selectedPeople.length})` : ""}`}</button></footer>
         </form>

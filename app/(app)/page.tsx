@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useSession } from "next-auth/react";
 import { Flame, Film, Hash, Eye, Heart } from "lucide-react";
 import { Feed, StoryBar, type FeedTab } from "@/components/feed/Feed";
 import type { PostCardData } from "@/components/feed/PostCard";
@@ -23,6 +24,8 @@ type TrendingData = {
 };
 
 export default function HomePage() {
+  const { data: session } = useSession();
+  const viewerKey = session?.user?.id ?? "guest";
   const [tab, setTab] = useState<FeedTab>("home");
   const [trending, setTrending] = useState<TrendingData>({
     famous: [],
@@ -31,13 +34,20 @@ export default function HomePage() {
   });
 
   useEffect(() => {
+    const cacheTimer = window.setTimeout(() => {
+      try {
+        const cached = sessionStorage.getItem(`postrr.trending.${viewerKey}`);
+        if (cached) setTrending(JSON.parse(cached) as TrendingData);
+      } catch { /* cache is optional */ }
+    }, 0);
     fetch("/api/posts?tab=trending", { headers: { "x-silent": "1" } })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d) setTrending({ famous: d.famous ?? [], reels: d.reels ?? [], tags: d.tags ?? [] });
+        if (d) { const next = { famous: d.famous ?? [], reels: d.reels ?? [], tags: d.tags ?? [] }; setTrending(next); try { sessionStorage.setItem(`postrr.trending.${viewerKey}`, JSON.stringify(next)); } catch { /* cache is optional */ } }
       })
       .catch(() => {});
-  }, []);
+    return () => window.clearTimeout(cacheTimer);
+  }, [viewerKey]);
 
   return (
     <div className="grid xl:grid-cols-[1fr_310px] gap-6 items-start">
@@ -89,7 +99,7 @@ export default function HomePage() {
             >
               <p className="text-xs font-medium line-clamp-2">{p.caption}</p>
               <div className="flex items-center gap-2 text-[10px] text-[var(--muted)]">
-                <span>@{p.author.username}</span>
+                <Link href={`/u/${p.author.username}`} className="hover:underline">@{p.author.username}</Link>
                 <span>· {formatRelativeTime(p.createdAt)}</span>
                 <span className="ml-auto flex items-center gap-1">
                   <Heart className="w-3 h-3 text-[var(--accent)]" /> {p.likeCount}
@@ -107,23 +117,21 @@ export default function HomePage() {
 
         <section className="card p-4 space-y-3">
           <h2 className="text-sm font-bold flex items-center gap-1.5">
-            <Film className="w-4 h-4 text-pink-400" /> Famous Reels
+            <Film className="w-4 h-4 text-pink-400" /> Trending Reels
           </h2>
           <div className="grid grid-cols-2 gap-2">
-            {trending.reels.slice(0, 4).map((r) => (
-              <Link
-                key={r.id}
-                href={`/p/${r.id}`}
-                className="relative rounded-xl overflow-hidden aspect-[3/4] bg-black group border border-[var(--line)]"
-              >
+            {trending.reels.slice(0, 5).map((r) => (
+              <div key={r.id} className="relative rounded-xl overflow-hidden aspect-[3/4] bg-black group border border-[var(--line)]">
+                <Link href={`/p/${r.id}`} aria-label={`Open reel by @${r.author.username}`} className="absolute inset-0">
                 {r.mediaUrl && (
-                  <video src={r.mediaUrl} muted playsInline className="w-full h-full object-cover" />
+                  <video src={r.mediaUrl} muted playsInline preload="none" className="w-full h-full object-cover" />
                 )}
+                </Link>
                 <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/90 to-transparent text-white">
-                  <p className="text-[10px] font-medium truncate">@{r.author.username}</p>
+                  <Link href={`/u/${r.author.username}`} className="relative text-[10px] font-medium truncate hover:underline">@{r.author.username}</Link>
                   <p className="text-[9px] opacity-80">{r.views ?? 0} views</p>
                 </div>
-              </Link>
+              </div>
             ))}
           </div>
           {trending.reels.length === 0 && (

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
 import { handleRouteError, json, HttpError } from "@/lib/errors";
@@ -79,20 +80,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const stored = await addChatMessage(id, user.id, body.body);
     const sender = await prisma.user.findUnique({ where: { id: user.id }, select: { id: true, name: true, username: true, image: true } });
     const message = { ...stored, id: stored._id, sender };
-    await prisma.conversation.update({
-      where: { id },
-      data: { updatedAt: new Date() },
+    after(async () => {
+      await prisma.conversation.update({ where: { id }, data: { updatedAt: new Date() } });
+      await Promise.all(acceptedMembers.filter((member) => member.userId !== user.id).map((member) =>
+        notify({ userId: member.userId, actorId: user.id, type: "MESSAGE", entityId: id }),
+      ));
     });
-    await Promise.all(
-      acceptedMembers.filter((member) => member.userId !== user.id).map((member) =>
-        notify({
-          userId: member.userId,
-          actorId: user.id,
-          type: "MESSAGE",
-          entityId: id,
-        }),
-      ),
-    );
     return json(message, 201);
   } catch (error) {
     return handleRouteError(error);

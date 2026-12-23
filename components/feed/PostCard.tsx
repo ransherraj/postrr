@@ -116,8 +116,8 @@ export function PostCard({
   }
 
   async function share() {
-    const url = `${window.location.origin}${post.sharePath}`;
-    if (navigator.share) { try { await navigator.share({ title: `Postrr ${kind.toLowerCase()}`, url }); return; } catch { /* show share choices */ } }
+    // Keep the Postrr share choices in the app. The OS share sheet can hide
+    // the in-app chat action on mobile browsers.
     setShareOpen(true);
   }
 
@@ -169,7 +169,7 @@ export function PostCard({
             >
               {post.author.name || post.author.username}
             </Link>
-            <span className="text-xs text-[var(--muted)]">@{post.author.username}</span>
+            <Link href={`/u/${post.author.username}`} className="text-xs text-[var(--muted)] hover:text-[var(--accent-2)] hover:underline">@{post.author.username}</Link>
             {kind !== "POST" && (
               <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${badge.className}`}>
                 {kind === "REEL" && <Film className="inline w-3 h-3 mr-0.5 -mt-0.5" />}
@@ -265,6 +265,7 @@ export function PostCard({
                 muted
                 playsInline
                 loop
+                preload="none"
                 controls={false}
                 className={`w-full h-full ${kind === "REEL" ? "object-cover" : "max-h-[520px] object-cover"}`}
               />

@@ -9,6 +9,7 @@ import { formatPostDateTime } from "@/lib/posts";
 
 type SafetyUser = { id: string; name: string | null; username: string | null; image: string | null };
 type SettingsTab = "profile" | "privacy" | "notifications" | "appearance" | "safety" | "account";
+type SocialLinks = { instagram: string; linkedin: string; x: string; youtube: string; github: string; tiktok: string };
 
 export default function SettingsPage() {
   const { applyTheme } = useGlobalLoader();
@@ -21,6 +22,8 @@ export default function SettingsPage() {
   const [bio, setBio] = useState("");
   const [location, setLocation] = useState("");
   const [website, setWebsite] = useState("");
+  const [designation, setDesignation] = useState("");
+  const [socialLinks, setSocialLinks] = useState<SocialLinks>({ instagram: "", linkedin: "", x: "", youtube: "", github: "", tiktok: "" });
   const [image, setImage] = useState("");
   const [isPrivate, setIsPrivate] = useState(false);
   const [allowMessagesFrom, setAllowMessagesFrom] = useState<"EVERYONE" | "FOLLOWERS" | "NOBODY">("EVERYONE");
@@ -51,6 +54,8 @@ export default function SettingsPage() {
     setBio(data.bio ?? "");
     setLocation(data.location ?? "");
     setWebsite(data.website ?? "");
+    setDesignation(data.designation ?? "");
+    setSocialLinks({ instagram: "", linkedin: "", x: "", youtube: "", github: "", tiktok: "", ...(data.socialLinks ?? {}) });
     setImage(data.image ?? "");
     setIsPrivate(Boolean(data.isPrivate));
     setAllowMessagesFrom(data.allowMessagesFrom ?? "EVERYONE");
@@ -82,6 +87,8 @@ export default function SettingsPage() {
         bio,
         location,
         website,
+        designation,
+        socialLinks,
         ...(image ? { image } : {}),
         isPrivate,
         allowMessagesFrom,
@@ -189,9 +196,11 @@ export default function SettingsPage() {
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Display name" className="w-full input-surface rounded-xl px-3 py-2.5 text-sm" />
           <textarea value={bio} onChange={(e) => setBio(e.target.value)} placeholder="Short bio (max 280 chars)" className="w-full input-surface rounded-xl px-3 py-2.5 text-sm min-h-24" />
           <div className="grid sm:grid-cols-2 gap-3">
-            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Location" className="input-surface rounded-xl px-3 py-2.5 text-sm" />
+            <div><input list="profile-designations" value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="Designation (e.g. Product designer)" maxLength={120} className="w-full input-surface rounded-xl px-3 py-2.5 text-sm" /><datalist id="profile-designations"><option value="Founder" /><option value="Software engineer" /><option value="Product designer" /><option value="Product manager" /><option value="Creator" /><option value="Student" /><option value="Researcher" /></datalist></div>
+            <input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Address or location" className="input-surface rounded-xl px-3 py-2.5 text-sm" />
             <input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" className="input-surface rounded-xl px-3 py-2.5 text-sm" />
           </div>
+          <fieldset className="rounded-2xl border border-[var(--line)] p-4 space-y-3"><legend className="px-2 text-sm font-semibold">Social links</legend><p className="text-xs text-[var(--muted)]">Add full URLs. Leave any field blank to hide it.</p><div className="grid sm:grid-cols-2 gap-3">{(["instagram", "linkedin", "x", "youtube", "github", "tiktok"] as const).map((network) => <input key={network} type="url" value={socialLinks[network]} onChange={(event) => setSocialLinks((current) => ({ ...current, [network]: event.target.value }))} placeholder={`https://${network === "x" ? "x.com" : `${network}.com`}/…`} className="input-surface rounded-xl px-3 py-2.5 text-sm" aria-label={`${network} profile URL`} />)}</div></fieldset>
           <button className="accent-btn rounded-xl px-5 py-2.5 text-sm">Save profile</button>
         </form>
       )}

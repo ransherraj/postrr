@@ -104,6 +104,8 @@ model User {
   bio                 String?   @db.VarChar(280)
   location            String?   @db.VarChar(120)
   website             String?   @db.VarChar(200)
+  designation         String?   @db.VarChar(120)
+  socialLinks         Json?     @db.JsonB
   role                Role          @default(USER)
   onboardingComplete  Boolean       @default(false)
   isPrivate           Boolean       @default(false)

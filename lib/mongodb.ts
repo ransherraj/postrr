@@ -1,10 +1,10 @@
 import { MongoClient, type Db } from "mongodb";
 
-const configuredUri = process.env.MONGODB_URI ||
+const configuredUri = process.env.MONGODB_URI || process.env.Mongo_URI ||
   (process.env.DATABASE_URL?.startsWith("mongodb") ? process.env.DATABASE_URL : undefined);
 
 if (!configuredUri) {
-  throw new Error("MongoDB is not configured. Set MONGODB_URI or a MongoDB DATABASE_URL.");
+  throw new Error("MongoDB is not configured. Set MONGODB_URI (recommended) or Mongo_URI in the Netlify environment variables, then redeploy.");
 }
 const uri: string = configuredUri;
 

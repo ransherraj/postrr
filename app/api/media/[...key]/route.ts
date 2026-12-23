@@ -1,6 +1,7 @@
 import { readFullObject, readObjectRange } from "@/lib/storage";
 import { isRichMediaMime, safeFilename } from "@/lib/media";
 import { prisma } from "@/lib/prisma";
+import { redisGet, redisSet } from "@/lib/redis-cache";
 
 export async function GET(req: Request, ctx: { params: Promise<{ key: string[] }> }) {
   const { key } = await ctx.params;
@@ -8,10 +9,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ key: string[] }
     return new Response("Not found", { status: 404 });
   }
   const objectKey = key.join("/");
-  const upload = await prisma.upload.findUnique({ where: { key: objectKey } });
+  const cacheKey = `media-meta:v1:${objectKey}`;
+  const upload = await redisGet<{ status: string; mimeType: string; fileName: string | null }>(cacheKey) ??
+    await prisma.upload.findUnique({ where: { key: objectKey }, select: { status: true, mimeType: true, fileName: true } });
   if (!upload || upload.status !== "VERIFIED") {
     return new Response("Not found", { status: 404 });
   }
+  void redisSet(cacheKey, upload, 300);
   const forceDownload = new URL(req.url).searchParams.get("download") === "1";
   const safeName = safeFilename(upload.fileName || key[key.length - 1] || "file");
   const isRich = isRichMediaMime(upload.mimeType);

@@ -33,7 +33,7 @@ export function useGlobalLoader() {
 }
 
 function GlobalRuntime({ children }: { children: React.ReactNode }) {
-  const { status } = useSession();
+  const { status, data } = useSession();
   const pathname = usePathname();
   const [activeCount, setActiveCount] = useState(0);
   const [navLoading, setNavLoading] = useState(false);
@@ -76,7 +76,7 @@ function GlobalRuntime({ children }: { children: React.ReactNode }) {
     if (status !== "authenticated") return;
     // Prepare encrypted messaging while the user is anywhere in the app, so
     // recipients do not have to visit the Messages page before they can be messaged.
-    void ensureChatKey().catch(() => {});
+    if (data?.user?.id) void ensureChatKey(data.user.id).catch(() => {});
     const orig = window.fetch.bind(window);
     orig("/api/me", { headers: { "x-silent": "1" } })
       .then((res) => (res.ok ? res.json() : null))
@@ -84,7 +84,7 @@ function GlobalRuntime({ children }: { children: React.ReactNode }) {
         if (data?.theme) applyTheme(data.theme);
       })
       .catch(() => {});
-  }, [status, applyTheme]);
+  }, [status, data?.user?.id, applyTheme]);
 
   // Brief route-transition indicator
   useEffect(() => {

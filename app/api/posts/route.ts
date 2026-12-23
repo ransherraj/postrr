@@ -9,6 +9,7 @@ import { postInclude, serializePost } from "@/lib/posts";
 import { blockedIdsFor, mutedIdsFor } from "@/lib/visibility";
 import { mediaKind } from "@/lib/media";
 import { publicUrlForKey } from "@/lib/storage";
+import { redisGet, redisSet } from "@/lib/redis-cache";
 
 const detailsSchema = z
   .object({
@@ -48,6 +49,10 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const tab = url.searchParams.get("tab") || "home";
     const cursor = decodeCursor(url.searchParams.get("cursor"));
+    const cacheKey = `feed:v1:${user.id}:${url.searchParams.toString()}`;
+    const cached = await redisGet<unknown>(cacheKey);
+    if (cached) return json(cached);
+    const respond = (payload: unknown) => { void redisSet(cacheKey, payload, 5); return json(payload); };
     const take = 12;
     const blocked = await blockedIdsFor(user.id);
     const muted = await mutedIdsFor(user.id);
@@ -67,7 +72,7 @@ export async function GET(req: Request) {
         take: 40,
         include: postInclude(user.id),
       });
-      return json({
+      return respond({
         items: stories.map((post) => serializePost(post, user.id)),
       });
     }
@@ -105,7 +110,7 @@ export async function GET(req: Request) {
         .sort((a, b) => b[1] - a[1])
         .slice(0, 10)
         .map(([tag, count]) => ({ tag, count }));
-      return json({ famous, reels, tags });
+      return respond({ famous, reels, tags });
     }
 
     const following = await prisma.follow.findMany({
@@ -148,7 +153,7 @@ export async function GET(req: Request) {
         .map((post) => serializePost(post, user.id))
         .sort((a, b) => b.score - a.score)
         .slice(0, 30);
-      return json({ items: ranked, nextCursor: null });
+      return respond({ items: ranked, nextCursor: null });
     }
 
     const rows = await prisma.post.findMany({
@@ -163,7 +168,7 @@ export async function GET(req: Request) {
       include: postInclude(user.id),
     });
     const page = pageResult(rows, take);
-    return json({
+    return respond({
       items: page.items.map((post) => serializePost(post, user.id)),
       nextCursor: page.nextCursor,
     });

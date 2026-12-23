@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { Clock, Eye, FileText } from "lucide-react";
@@ -127,7 +128,7 @@ export default function PostPage() {
             <div className="flex items-start gap-2">
               <div className="flex-1">
                 <p>
-                  <span className="font-semibold">@{node.author.username}</span> {node.body}
+                  <Link href={`/u/${node.author.username}`} className="font-semibold hover:underline">@{node.author.username}</Link> {node.body}
                 </p>
                 {node.createdAt && (
                   <p className="text-[10px] text-[var(--muted)] mt-0.5">
