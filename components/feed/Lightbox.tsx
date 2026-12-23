@@ -15,12 +15,12 @@ export function Lightbox({
       onClick={onClose}
       role="dialog"
     >
-      <div className="max-w-5xl w-full" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-5xl max-h-[92vh] flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
         {type === "VIDEO" ? (
-          <video src={src} controls autoPlay className="w-full max-h-[85vh] rounded-2xl" />
+          <video src={src} controls autoPlay className="w-auto max-w-full max-h-[82vh] rounded-2xl object-contain" />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={src} alt="Post media" className="w-full max-h-[85vh] object-contain rounded-2xl" />
+          <img src={src} alt="Post media" className="w-auto max-w-full max-h-[82vh] object-contain rounded-2xl" />
         )}
         <button
           type="button"

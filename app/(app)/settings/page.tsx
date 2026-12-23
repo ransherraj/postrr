@@ -78,6 +78,7 @@ export default function SettingsPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name,
+        username,
         bio,
         location,
         website,
@@ -176,7 +177,7 @@ export default function SettingsPage() {
               className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[var(--line)]"
             />
             <div className="flex-1">
-              <p className="font-semibold text-sm">@{username}</p>
+              <label className="block text-xs text-[var(--muted)]">Username</label><input value={username} onChange={(event) => setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} minLength={3} maxLength={24} pattern="[a-z0-9_]+" className="mt-1 w-full input-surface rounded-xl px-3 py-2 text-sm" aria-label="Username" /><p className="text-[10px] text-[var(--muted)]">3–24 letters, numbers or underscores. Must be available.</p>
               <input
                 value={image}
                 onChange={(e) => setImage(e.target.value)}

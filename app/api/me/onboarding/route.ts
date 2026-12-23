@@ -14,6 +14,7 @@ const schema = z.object({
     .regex(/^[a-z0-9_]+$/),
   name: z.string().min(1).max(80),
   bio: z.string().max(280).optional(),
+  image: z.string().max(1_400_000).regex(/^data:image\/(jpeg|png|webp);base64,/).optional(),
   role: z.unknown().optional(),
 });
 
@@ -35,6 +36,7 @@ export async function POST(req: Request) {
           username: safe.username,
           name: safe.name,
           bio: safe.bio ?? user.bio,
+          ...(parsed.image ? { image: parsed.image } : {}),
           onboardingComplete: true,
         },
       });

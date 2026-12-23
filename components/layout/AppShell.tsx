@@ -37,13 +37,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const username = data?.user?.username;
   const role = data?.user?.role;
   const isHome = pathname === "/";
+  const visibleUnreadAlerts = pathname === "/notifications" ? 0 : unreadAlerts;
 
   useEffect(() => {
     if (!username) return;
-    if (pathname === "/notifications") {
-      setUnreadAlerts(0);
-      return;
-    }
     const refresh = () => fetch("/api/notifications", { headers: { "x-silent": "1" } })
       .then((res) => res.ok ? res.json() : null)
       .then((payload) => { if (payload) setUnreadAlerts(payload.unread ?? 0); })
@@ -162,9 +159,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="display font-bold text-lg">Postrr</span>
           </Link>
           <div className="flex items-center gap-2">
-            <Link href="/notifications" aria-label={unreadAlerts > 0 ? `Notifications, ${unreadAlerts} unread` : "Notifications"} className="relative p-2 rounded-xl bg-[var(--bg-input)] border border-[var(--line)]">
+            <Link href="/notifications" aria-label={visibleUnreadAlerts > 0 ? `Notifications, ${visibleUnreadAlerts} unread` : "Notifications"} className="relative p-2 rounded-xl bg-[var(--bg-input)] border border-[var(--line)]">
               <Bell className="w-4 h-4" />
-              {unreadAlerts > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] leading-4 text-center">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span>}
+              {visibleUnreadAlerts > 0 && <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] leading-4 text-center">{visibleUnreadAlerts > 99 ? "99+" : visibleUnreadAlerts}</span>}
             </Link>
             <Link href="/settings" className="p-2 rounded-xl bg-[var(--bg-input)] border border-[var(--line)]">
               <Settings className="w-4 h-4" />
@@ -197,7 +194,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   active ? "text-[var(--accent)]" : "text-[var(--muted)]"
                 }`}
               >
-                <span className="relative"><Icon className="w-5 h-5 mb-0.5" />{isAlerts && unreadAlerts > 0 && <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] leading-4 text-center">{unreadAlerts > 99 ? "99+" : unreadAlerts}</span>}</span>
+                <span className="relative"><Icon className="w-5 h-5 mb-0.5" />{isAlerts && visibleUnreadAlerts > 0 && <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] leading-4 text-center">{visibleUnreadAlerts > 99 ? "99+" : visibleUnreadAlerts}</span>}</span>
                 {link.label}
               </Link>
             );

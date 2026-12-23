@@ -15,7 +15,9 @@ const body = Figtree({
 
 export const metadata: Metadata = {
   title: "Postrr",
-  description: "A social blog and media platform for posts, people, and conversations.",
+  description: "Postrr is where people share stories, reels, ideas and conversations.",
+  applicationName: "Postrr",
+  icons: { icon: "/favicon-32x32.png", apple: "/apple-touch-icon.png" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

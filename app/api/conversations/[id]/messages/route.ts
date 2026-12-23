@@ -7,9 +7,10 @@ import { decodeCursor, encodeCursor } from "@/lib/pagination";
 import { notify } from "@/lib/notifications";
 import { rateLimit } from "@/lib/rate-limit";
 import { isBlockedEitherWay } from "@/lib/visibility";
+import { addChatMessage, getChatMessages } from "@/lib/mongo-chat";
 
 const schema = z.object({
-  body: z.string().min(1).max(20000),
+  body: z.string().min(1).max(3_000_000),
 });
 
 async function requireMember(conversationId: string, userId: string) {
@@ -27,25 +28,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     const url = new URL(req.url);
     const cursor = decodeCursor(url.searchParams.get("cursor"));
     const take = 40;
-    const rows = await prisma.message.findMany({
-      where: {
-        conversationId: id,
-        deletedAt: null,
-        ...(cursor
-          ? {
-              OR: [
-                { createdAt: { gt: new Date(cursor.createdAt) } },
-                { createdAt: new Date(cursor.createdAt), id: { gt: cursor.id } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      take,
-      include: {
-        sender: { select: { id: true, name: true, username: true, image: true } },
-      },
-    });
+    const storedRows = await getChatMessages(id, cursor ? { createdAt: new Date(cursor.createdAt), id: cursor.id } : undefined, take);
+    const senderIds = [...new Set(storedRows.map((row) => row.senderId))];
+    const senders = await prisma.user.findMany({ where: { id: { in: senderIds } }, select: { id: true, name: true, username: true, image: true } });
+    const senderById = new Map(senders.map((sender) => [sender.id, sender]));
+    const rows = storedRows.map((row) => ({ ...row, id: row._id, sender: senderById.get(row.senderId) ?? null }));
     const last = rows[rows.length - 1];
     const readStates = await prisma.$queryRaw<Array<{ userId: string; lastReadAt: Date }>>`
       SELECT "userId", "lastReadAt" FROM "ConversationMember" WHERE "conversationId" = ${id} AND "status" = 'ACCEPTED'
@@ -89,16 +76,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (parsed.v !== 1 || !parsed.keys || acceptedMembers.some((member) => !parsed.keys?.[member.userId]) || !parsed.keys[user.id]) {
       throw new HttpError(400, "Encrypted message is missing a recipient key");
     }
-    const message = await prisma.message.create({
-      data: {
-        conversationId: id,
-        senderId: user.id,
-        body: body.body,
-      },
-      include: {
-        sender: { select: { id: true, name: true, username: true, image: true } },
-      },
-    });
+    const stored = await addChatMessage(id, user.id, body.body);
+    const sender = await prisma.user.findUnique({ where: { id: user.id }, select: { id: true, name: true, username: true, image: true } });
+    const message = { ...stored, id: stored._id, sender };
     await prisma.conversation.update({
       where: { id },
       data: { updatedAt: new Date() },

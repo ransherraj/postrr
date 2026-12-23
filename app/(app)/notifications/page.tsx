@@ -32,7 +32,10 @@ export default function NotificationsPage() {
     if (requestsRes.ok) setRequests((await requestsRes.json()).items ?? []);
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
 
   async function respond(id: string, action: "accept" | "decline") {
     setBusy(id);

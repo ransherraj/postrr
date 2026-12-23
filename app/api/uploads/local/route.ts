@@ -32,17 +32,17 @@ export async function POST(req: Request) {
     if (file.size > MAX_MEDIA_BYTES || file.size !== upload.size) {
       throw new HttpError(400, "File size mismatch or exceeds 10MB");
     }
-    const buffer = Buffer.from(await file.arrayBuffer());
+    const head = Buffer.from(await file.slice(0, 32).arrayBuffer());
     try {
       const isRich = isRichMediaMime(upload.mimeType);
-      validateDeclaredMedia(upload.mimeType, buffer.length, upload.fileName ?? undefined, !isRich);
+      validateDeclaredMedia(upload.mimeType, file.size, upload.fileName ?? undefined, !isRich);
       if (isRich) {
-        assertMagicMatches(buffer.subarray(0, 32), upload.mimeType);
+        assertMagicMatches(head, upload.mimeType);
       }
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : "Invalid media");
     }
-    await writeLocalObject(key, buffer);
+    await writeLocalObject(key, file.stream(), upload.mimeType);
     return json({ ok: true, key });
   } catch (error) {
     return handleRouteError(error);

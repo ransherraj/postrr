@@ -6,6 +6,7 @@ import { handleRouteError, json, HttpError } from "@/lib/errors";
 import { assertSameOrigin } from "@/lib/origin";
 import { isBlockedEitherWay } from "@/lib/visibility";
 import { notify } from "@/lib/notifications";
+import { countUnreadMessages, lastChatMessage } from "@/lib/mongo-chat";
 
 const createSchema = z.object({
   type: z.enum(["DIRECT", "GROUP"]),
@@ -42,7 +43,6 @@ export async function GET() {
                 user: { select: { id: true, name: true, username: true, image: true, encryptionPublicKey: true } },
               },
             },
-            messages: { where: { deletedAt: null }, orderBy: { createdAt: "desc" }, take: 1, select: { id: true, createdAt: true } },
           },
         },
       },
@@ -50,20 +50,16 @@ export async function GET() {
     });
     const items = await Promise.all(
       memberships.map(async (row) => {
-        const unread = await prisma.message.count({
-          where: {
-            conversationId: row.conversationId,
-            createdAt: { gt: row.lastReadAt },
-            senderId: { not: user.id },
-            deletedAt: null,
-          },
-        });
+        const [unread, lastMessage] = await Promise.all([
+          countUnreadMessages(row.conversationId, user.id, row.lastReadAt),
+          lastChatMessage(row.conversationId),
+        ]);
         return {
           id: row.conversation.id,
           type: row.conversation.type,
           title: row.conversation.title,
           members: row.conversation.members.filter((member) => activeMemberIds.get(row.conversationId)?.has(member.userId)).map((member) => member.user),
-          lastMessage: row.conversation.messages[0] ? { ...row.conversation.messages[0], body: "🔒 Encrypted message" } : null,
+          lastMessage: lastMessage ? { id: lastMessage._id, createdAt: lastMessage.createdAt, body: "🔒 Encrypted message" } : null,
           unread,
           updatedAt: row.conversation.updatedAt,
         };

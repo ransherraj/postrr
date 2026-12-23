@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { activeTransport } from "@/lib/realtime";
 import { decryptForSelf, encryptedClientId, encryptForMembers, ensureChatKey } from "@/lib/chat-crypto";
-import { Check, CheckCheck, MessageCircle, Plus, Search, Send, Users, X } from "lucide-react";
+import { Check, CheckCheck, ImagePlus, MessageCircle, Plus, Search, Send, Users, X } from "lucide-react";
 
 type Person = { id: string; name: string | null; username: string | null; image: string | null; bio?: string | null; encryptionPublicKey?: string | null };
 type Conversation = {
@@ -31,6 +32,8 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [typingUsers, setTypingUsers] = useState<Person[]>([]);
   const [draft, setDraft] = useState("");
+  const searchParams = useSearchParams();
+  const [attachment, setAttachment] = useState<string | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -45,6 +48,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
   const [creatingGroup, setCreatingGroup] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastTypingPingRef = useRef(0);
+  useEffect(() => { const shared = searchParams.get("share"); if (shared) setDraft((value) => value || `Check this out: ${shared}`); }, [searchParams]);
 
   const activeConversation = useMemo(() => items.find((item) => item.id === active) ?? null, [items, active]);
   const otherMember = activeConversation?.members.find((member) => member.id !== selfId);
@@ -181,7 +185,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    if (!active || !draft.trim() || sending || !activeConversation) return;
+    if (!active || (!draft.trim() && !attachment) || sending || !activeConversation) return;
     setError("");
     setSending(true);
     const clientId = `local-${Date.now()}`;
@@ -189,7 +193,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     try {
       let members = activeConversation.members;
       try {
-        encrypted = await encryptForMembers(draft.trim(), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
+        encrypted = await encryptForMembers(JSON.stringify({ text: draft.trim(), image: attachment }), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
       } catch (cause) {
         if (!(cause instanceof Error) || !cause.message.includes("encryption key is not registered")) throw cause;
         // Recipient keys can arrive while their app is registering them. Refresh
@@ -200,7 +204,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
           setItems(list);
           members = list.find((item) => item.id === active)?.members ?? members;
         }
-        encrypted = await encryptForMembers(draft.trim(), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
+        encrypted = await encryptForMembers(JSON.stringify({ text: draft.trim(), image: attachment }), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
       }
     } catch (cause) {
       setError(cause instanceof Error && cause.message.includes("encryption key is not registered")
@@ -209,10 +213,11 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
       setSending(false);
       return;
     }
-    const clearDraft = draft.trim();
+    const clearDraft = JSON.stringify({ text: draft.trim(), image: attachment });
     const optimistic: Message = { id: clientId, body: clearDraft, createdAt: new Date().toISOString(), senderId: selfId, sender: { name: null, username: "you" }, readBy: [] };
     setMessages((prev) => [...prev, optimistic]);
     setDraft("");
+    setAttachment(null);
     updateTyping(false, active);
     try {
       const res = await fetch(`/api/conversations/${active}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: encrypted }) });
@@ -316,7 +321,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
               const mine = message.senderId === selfId;
               return <div key={message.id} className={`max-w-[86%] sm:max-w-[72%] ${mine ? "ml-auto" : "mr-auto"}`}>
                 {!mine && activeConversation.type === "GROUP" && <p className="px-2 mb-1 text-[10px] text-[var(--muted)]">@{message.sender.username}</p>}
-                <div className={`rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${mine ? "bg-[var(--accent)] text-[#140700] rounded-br-md" : "bg-white/8 rounded-bl-md"}`}>{message.body}</div>
+                <div className={`rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-wrap break-words ${mine ? "bg-[var(--accent)] text-[#140700] rounded-br-md" : "bg-white/8 rounded-bl-md"}`}>{(() => { try { const parsed = JSON.parse(message.body); if (parsed?.text !== undefined) return <>{parsed.text}{parsed.image && <img src={parsed.image} alt="Shared in chat" className="mt-2 max-h-64 max-w-full rounded-xl object-contain" />}</>; } catch {} return message.body; })()}</div>
                 <p className={`mt-1 px-1 flex items-center gap-1 text-[10px] text-[var(--muted)] ${mine ? "justify-end" : ""}`}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{mine && (message.readBy?.length ? <CheckCheck className="w-3 h-3 text-sky-400" aria-label="Seen" /> : message.id.startsWith("local-") ? <Check className="w-3 h-3" aria-label="Sending" /> : <CheckCheck className="w-3 h-3" aria-label="Delivered" />)}</p>
               </div>;
             })}
@@ -324,8 +329,9 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
           </div>
           {error && <p role="alert" className="mx-4 mb-2 text-xs text-red-400">{error}</p>}
           <form onSubmit={send} className="p-3 sm:p-4 border-t border-[var(--line)] flex items-end gap-2">
+            <label className="shrink-0 w-11 h-11 grid place-items-center rounded-2xl border border-[var(--line)] hover:bg-[var(--bg-hover)] cursor-pointer" title="Attach an image"><ImagePlus className="w-4 h-4" /><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; if (file.size > 2_000_000) { setError("Chat images must be 2 MB or smaller."); return; } const reader = new FileReader(); reader.onload = () => setAttachment(String(reader.result)); reader.readAsDataURL(file); }} /></label>
             <textarea value={draft} onChange={(e) => { setDraft(e.target.value); updateTyping(Boolean(e.target.value.trim())); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(e as unknown as React.FormEvent); } }} placeholder="Write a message…" rows={1} maxLength={4000} aria-label="Write a message" className="flex-1 resize-none max-h-32 min-h-11 input-surface rounded-2xl px-4 py-3 text-sm" />
-            <button type="submit" disabled={!draft.trim() || sending} aria-label="Send message" className="accent-btn rounded-2xl w-11 h-11 grid place-items-center disabled:opacity-50"><Send className="w-4 h-4" /></button>
+            <button type="submit" disabled={(!draft.trim() && !attachment) || sending} aria-label="Send message" className="accent-btn rounded-2xl w-11 h-11 grid place-items-center disabled:opacity-50"><Send className="w-4 h-4" /></button>
           </form>
           <p className="px-4 pb-2 text-[10px] text-[var(--muted)]">Enter to send · Shift + Enter for a new line</p>
         </> : <div className="flex-1 grid place-items-center p-8 text-center">

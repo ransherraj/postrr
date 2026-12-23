@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import {
   AlertTriangle,
@@ -86,6 +87,8 @@ export function PostCard({
   const [comment, setComment] = useState("");
   const [copied, setCopied] = useState(false);
   const [commentError, setCommentError] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
+  const router = useRouter();
   const details = (post.details ?? {}) as PostDetails;
   const [revealed, setRevealed] = useState(!details.contentWarning);
 
@@ -114,9 +117,16 @@ export function PostCard({
 
   async function share() {
     const url = `${window.location.origin}${post.sharePath}`;
+    if (navigator.share) { try { await navigator.share({ title: `Postrr ${kind.toLowerCase()}`, url }); return; } catch { /* show share choices */ } }
+    setShareOpen(true);
+  }
+
+  async function copyShareLink() {
+    const url = `${window.location.origin}${post.sharePath}`;
     await navigator.clipboard.writeText(url);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
+    setShareOpen(false);
   }
 
   async function sendComment(e: React.FormEvent) {
@@ -374,7 +384,8 @@ export function PostCard({
             </div>
 
             {!compact && details.allowComments !== false && (
-              <form onSubmit={sendComment} className="space-y-1">
+              <form onSubmit={sendComment} className="space-y-2">
+                {kind === "STORY" && <div className="flex gap-2 overflow-x-auto no-scrollbar" aria-label="Quick reactions">{["❤️", "😂", "🔥", "👏", "😍", "🥹", "✨"].map((emoji) => <button key={emoji} type="button" onClick={() => setComment((value) => `${value}${emoji}`)} className="shrink-0 rounded-full bg-[var(--bg-input)] border border-[var(--line)] px-2.5 py-1.5 text-lg hover:scale-110 transition" aria-label={`Add ${emoji} reaction`}>{emoji}</button>)}</div>}
                 <div className="flex gap-2">
                   <input
                     value={comment}
@@ -402,6 +413,7 @@ export function PostCard({
       {open && post.mediaUrl && (post.mediaType === "IMAGE" || post.mediaType === "VIDEO") && (
         <Lightbox src={post.mediaUrl} type={post.mediaType} onClose={() => setOpen(false)} />
       )}
+      {shareOpen && <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm grid place-items-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShareOpen(false); }}><div role="dialog" aria-modal="true" aria-label="Share post" className="card w-full max-w-sm p-5 space-y-3"><h2 className="display font-bold text-xl">Share this {kind.toLowerCase()}</h2><button type="button" onClick={() => { setShareOpen(false); router.push(`/messages?share=${encodeURIComponent(`${window.location.origin}${post.sharePath}`)}`); }} className="w-full rounded-xl bg-[var(--bg-input)] p-3 text-left text-sm hover:bg-[var(--bg-hover)]">Send in a Postrr chat</button><button type="button" onClick={copyShareLink} className="w-full rounded-xl bg-[var(--bg-input)] p-3 text-left text-sm hover:bg-[var(--bg-hover)]">{copied ? "Link copied" : "Copy link"}</button><button type="button" onClick={() => setShareOpen(false)} className="w-full text-sm text-[var(--muted)] py-2">Cancel</button></div></div>}
     </article>
   );
 }

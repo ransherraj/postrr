@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/session";
 import { handleRouteError, HttpError } from "@/lib/errors";
 import { createSseStream, type RealtimeEvent } from "@/lib/realtime";
+import { getChatMessages, lastChatMessage } from "@/lib/mongo-chat";
 
 export const runtime = "nodejs";
 
@@ -14,35 +15,20 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     `;
     if (!rows[0]?.allowed) throw new HttpError(403, "Accept this group invitation before opening the conversation");
 
-    const cursor = await prisma.message.findFirst({
-      where: { conversationId: id, deletedAt: null },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      select: { createdAt: true, id: true },
-    });
+    const cursor = await lastChatMessage(id);
     let lastSeen = cursor?.createdAt ?? new Date(0);
-    let lastId = cursor?.id ?? "";
+    let lastId = cursor?._id ?? "";
     let typingSignature: string | null = null;
     let readSignature: string | null = null;
     const stream = await createSseStream(async () => {
-      const rows = await prisma.message.findMany({
-        where: {
-          conversationId: id,
-          deletedAt: null,
-          OR: [
-            { createdAt: { gt: lastSeen } },
-            { createdAt: lastSeen, id: { gt: lastId } },
-          ],
-        },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: 50,
-        include: {
-          sender: { select: { id: true, name: true, username: true, image: true } },
-        },
-      });
+      const rows = await getChatMessages(id, { createdAt: lastSeen, id: lastId }, 50);
+      const senderIds = [...new Set(rows.map((row) => row.senderId))];
+      const senders = await prisma.user.findMany({ where: { id: { in: senderIds } }, select: { id: true, name: true, username: true, image: true } });
+      const senderById = new Map(senders.map((sender) => [sender.id, sender]));
       const events: RealtimeEvent[] = rows.map((message) => {
         lastSeen = message.createdAt;
-        lastId = message.id;
-        return { type: "message", payload: message };
+        lastId = message._id;
+        return { type: "message", payload: { ...message, id: message._id, sender: senderById.get(message.senderId) ?? null } };
       });
       const typing = await prisma.$queryRaw<Array<{ id: string; name: string | null; username: string | null }>>`
         SELECT u."id", u."name", u."username" FROM "TypingState" t

@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { requireUser } from "@/lib/session";
-import { handleRouteError, json } from "@/lib/errors";
+import { handleRouteError, json, HttpError } from "@/lib/errors";
 import { assertSameOrigin } from "@/lib/origin";
 import { prisma } from "@/lib/prisma";
 import { sanitizeProfileInput } from "@/lib/rbac";
@@ -15,6 +16,7 @@ const safeHttpUrl = z
   );
 
 const patchSchema = z.object({
+  username: z.string().min(3).max(24).regex(/^[a-z0-9_]+$/).optional(),
   name: z.string().min(1).max(80).optional(),
   bio: z.string().max(280).optional(),
   location: z.string().max(120).optional(),
@@ -97,9 +99,11 @@ export async function PATCH(req: Request) {
     const user = await requireUser();
     const parsed = patchSchema.parse(await req.json());
     const safe = sanitizeProfileInput(parsed);
-    const updated = await prisma.user.update({
+    let updated;
+    try { updated = await prisma.user.update({
       where: { id: user.id },
       data: {
+        username: parsed.username,
         name: typeof safe.name === "string" ? safe.name : undefined,
         bio: typeof safe.bio === "string" ? safe.bio : undefined,
         location: typeof safe.location === "string" ? safe.location : undefined,
@@ -123,7 +127,10 @@ export async function PATCH(req: Request) {
             ? safe.theme
             : undefined,
       },
-    });
+    }); } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new HttpError(409, "That username is already taken.");
+      throw error;
+    }
     return json({
       ok: true,
       username: updated.username,

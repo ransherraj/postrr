@@ -12,6 +12,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "db:push": "prisma db push",
+    "db:migrate-chat": "tsx scripts/migrate-chat-to-mongodb.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test"
@@ -25,6 +26,7 @@
     "@aws-sdk/s3-request-presigner": "^3.758.0",
     "@prisma/client": "^5.22.0",
     "lucide-react": "^0.577.0",
+    "mongodb": "^8.0.0",
     "next": "16.1.6",
     "next-auth": "^4.24.15",
     "react": "19.2.3",

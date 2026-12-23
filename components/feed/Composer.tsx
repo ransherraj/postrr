@@ -16,13 +16,28 @@ import { BLOCKED_EXTENSIONS, fileExtension, formatBytes } from "@/lib/media";
 
 type PostKind = "POST" | "PHOTO" | "REEL" | "STORY" | "JOB" | "FILE";
 
+async function compressImage(file: File): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
+    return blob && blob.size < file.size ? new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.webp`, { type: "image/webp" }) : file;
+  } catch { return file; }
+}
+
 const MODES: { id: PostKind; label: string; icon: typeof PenSquare; hint: string }[] = [
   { id: "POST", label: "Post", icon: PenSquare, hint: "Blog story or update" },
-  { id: "PHOTO", label: "Photo", icon: Camera, hint: "Share an image (≤10MB)" },
+  { id: "PHOTO", label: "Photo", icon: Camera, hint: "Share an image (≤100MB)" },
   { id: "REEL", label: "Reel", icon: Film, hint: "Short vertical video (MP4/WebM)" },
   { id: "STORY", label: "Story", icon: Clock, hint: "Expires after 24 hours" },
   { id: "JOB", label: "Job", icon: Briefcase, hint: "Role, salary & apply link" },
-  { id: "FILE", label: "File", icon: FileUp, hint: "Any safe file extension (≤10MB)" },
+  { id: "FILE", label: "File", icon: FileUp, hint: "Any safe file extension (≤100MB)" },
 ];
 
 export function Composer() {
@@ -65,10 +80,11 @@ export function Composer() {
     try {
       let uploadId: string | undefined;
       if (file) {
-        if (file.size > MAX_MEDIA_BYTES) {
-          throw new Error("File must be 10MB or smaller.");
+        const uploadFile = await compressImage(file);
+        if (uploadFile.size > MAX_MEDIA_BYTES) {
+          throw new Error("File must be 100MB or smaller.");
         }
-        const ext = fileExtension(file.name);
+        const ext = fileExtension(uploadFile.name);
         if (allowAnyFile && ext && BLOCKED_EXTENSIONS.has(ext)) {
           throw new Error(`Extension ${ext} is blocked for security reasons.`);
         }
@@ -76,18 +92,18 @@ export function Composer() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            filename: file.name,
-            mimeType: file.type || "application/octet-stream",
-            size: file.size,
+            filename: uploadFile.name,
+            mimeType: uploadFile.type || "application/octet-stream",
+            size: uploadFile.size,
             allowAnyFile,
           }),
         });
         const target = await presign.json();
         if (!presign.ok) throw new Error(target.error || "Upload rejected");
-        if (target.driver === "local") {
+        if (target.driver === "local" || target.driver === "mongodb") {
           const form = new FormData();
           form.set("key", target.key);
-          form.set("file", file);
+          form.set("file", uploadFile);
           const local = await fetch(target.uploadUrl, { method: "POST", body: form });
           if (!local.ok) {
             const localErr = await local.json().catch(() => ({}));
@@ -97,7 +113,7 @@ export function Composer() {
           const put = await fetch(target.uploadUrl, {
             method: "PUT",
             headers: target.headers,
-            body: file,
+            body: uploadFile,
           });
           if (!put.ok) throw new Error("Storage upload failed");
         }
@@ -291,8 +307,8 @@ export function Composer() {
       <label className="block p-4 rounded-2xl border border-dashed border-[var(--line)] bg-[var(--bg-input)] cursor-pointer hover:border-[var(--accent)] transition">
         <span className="text-sm font-medium block">
           {allowAnyFile
-            ? "Attach any safe file (PDF, DOCX, XLSX, ZIP, CSV, image, video… ≤10MB)"
-            : "Photo or video up to 10MB"}
+            ? "Attach any safe file (PDF, DOCX, XLSX, ZIP, CSV, image, video… ≤100MB)"
+            : "Photo or video up to 100MB"}
         </span>
         {file && (
           <span className="text-xs text-[var(--accent-2)] mt-1 block">

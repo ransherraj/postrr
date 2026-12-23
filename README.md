@@ -51,8 +51,11 @@ Each Google account can link to only one Postrr user. Roles are stored on `User.
 
 ### Object storage
 
-- `STORAGE_DRIVER=local` writes to `storage/uploads` (default for development).
-- `STORAGE_DRIVER=s3` issues 60-second presigned PUT URLs. Completing an upload always re-reads magic bytes server-side. Max size is 10MB. Allowed MIME types: JPEG, PNG, WebP, GIF, MP4, WebM.
+- `STORAGE_DRIVER=mongodb` stores media in MongoDB GridFS. Set `MONGODB_URI` (or use a MongoDB `DATABASE_URL`) and optionally `MONGODB_DB`.
+- `STORAGE_DRIVER=local` writes to `storage/uploads`.
+- `STORAGE_DRIVER=s3` issues 60-second presigned PUT URLs. Completing an upload always re-reads magic bytes server-side. Max size is 100MB. Allowed MIME types: JPEG, PNG, WebP, GIF, MP4, WebM.
+
+Chat message bodies and media files use MongoDB; account, conversation membership, and social data continue to use the Prisma database. MongoDB chat collections create indexes for conversation timeline and unread message queries.
 
 ## Tests
 
