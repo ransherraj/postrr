@@ -19,6 +19,15 @@ type Conversation = {
 type Message = { id: string; body: string; createdAt: string; senderId: string; sender: { name: string | null; username: string | null }; readBy?: string[] };
 type GroupInvite = { id: string; title: string | null; createdAt: string; members: Person[] };
 
+function cachedConversationKey(selfId: string) { return `postrr.chat.conversations.${selfId}`; }
+function cachedMessagesKey(selfId: string, conversationId: string) { return `postrr.chat.messages.${selfId}.${conversationId}`; }
+function cacheEncryptedMessage(key: string, message: Message) {
+  try {
+    const rows = JSON.parse(sessionStorage.getItem(key) || "[]") as Message[];
+    if (!rows.some((row) => row.id === message.id)) sessionStorage.setItem(key, JSON.stringify([...rows, message].slice(-60)));
+  } catch { /* cached chat history is optional */ }
+}
+
 function personTitle(person: Person) { return person.name || person.username || "Postrr user"; }
 function Avatar({ person, size = "md" }: { person?: Person; size?: "sm" | "md" | "lg" }) {
   const sizes = size === "lg" ? "w-12 h-12" : size === "sm" ? "w-9 h-9" : "w-10 h-10";
@@ -58,29 +67,58 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     : otherMember ? personTitle(otherMember) : "Conversation";
 
   const loadConvos = useCallback(async () => {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(cachedConversationKey(selfId)) || "null") as { items?: Conversation[]; invites?: GroupInvite[] } | null;
+      if (cached) {
+        if (cached.items) setItems(cached.items);
+        if (cached.invites) setInvites(cached.invites);
+        const requested = new URLSearchParams(window.location.search).get("conversation");
+        setActive((prev) => prev && cached.items?.some((item) => item.id === prev) ? prev : requested && cached.items?.some((item) => item.id === requested) ? requested : cached.items?.[0]?.id ?? null);
+      }
+    } catch { /* cache may be stale or unavailable */ }
     // Register the device key alongside conversation loading. Existing devices
     // skip the registration request entirely, and a cold key setup no longer
     // blocks the inbox list from rendering.
     void ensureChatKey(selfId).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not register chat encryption"));
-    const [res, inviteRes] = await Promise.all([
-      fetch("/api/conversations", { headers: { "x-silent": "1" } }),
-      fetch("/api/me/group-invites", { headers: { "x-silent": "1" } }),
-    ]);
+    const inviteRequest = fetch("/api/me/group-invites", { headers: { "x-silent": "1" } });
+    const res = await fetch("/api/conversations", { headers: { "x-silent": "1" } });
+    let list: Conversation[] | undefined;
     if (res.ok) {
       const data = await res.json();
-      const list: Conversation[] = data.items ?? [];
-      setItems(list);
+      const fetchedItems: Conversation[] = data.items ?? [];
+      list = fetchedItems;
+      setItems(fetchedItems);
       const requested = new URLSearchParams(window.location.search).get("conversation");
-      setActive((prev) => prev && list.some((item) => item.id === prev) ? prev : requested && list.some((item) => item.id === requested) ? requested : list[0]?.id ?? null);
+      setActive((prev) => prev && fetchedItems.some((item) => item.id === prev) ? prev : requested && fetchedItems.some((item) => item.id === requested) ? requested : fetchedItems[0]?.id ?? null);
     }
-    if (inviteRes.ok) setInvites((await inviteRes.json()).items ?? []);
+    if (list) { try { sessionStorage.setItem(cachedConversationKey(selfId), JSON.stringify({ items: list })); } catch { /* cache is optional */ } }
+    void inviteRequest.then(async (inviteRes) => {
+      if (!inviteRes.ok) return;
+      const data = await inviteRes.json();
+      const fetchedInvites: GroupInvite[] = data.items ?? [];
+      setInvites(fetchedInvites);
+      try {
+        const cached = JSON.parse(sessionStorage.getItem(cachedConversationKey(selfId)) || "{}") as { items?: Conversation[] };
+        sessionStorage.setItem(cachedConversationKey(selfId), JSON.stringify({ items: cached.items ?? list, invites: fetchedInvites }));
+      } catch { /* cache is optional */ }
+    }).catch(() => {});
   }, [selfId]);
 
   const loadMessages = useCallback(async (id: string) => {
     setLoadingMessages(true);
+    const cacheKey = cachedMessagesKey(selfId, id);
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(cacheKey) || "null") as Message[] | null;
+      if (cached?.length) {
+        const decrypted = await Promise.all(cached.map(async (message) => ({ ...message, body: await decryptForSelf(message.body, selfId) })));
+        setMessages(decrypted);
+        setLoadingMessages(false);
+      }
+    } catch { /* network remains the source of truth */ }
     const res = await fetch(`/api/conversations/${id}/messages`, { headers: { "x-silent": "1" } });
     if (res.ok) {
       const data = await res.json();
+      try { sessionStorage.setItem(cacheKey, JSON.stringify(data.items ?? [])); } catch { /* cache is optional */ }
       const decrypted = await Promise.all((data.items ?? []).map(async (m: Message) => ({ ...m, body: await decryptForSelf(m.body, selfId) })));
       setMessages(decrypted);
       await fetch(`/api/conversations/${id}/read`, { method: "POST", headers: { "x-silent": "1" } });
@@ -122,6 +160,7 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
       source.onmessage = (event) => {
         const parsed = JSON.parse(event.data);
         if (parsed.type === "message" && parsed.payload?.id) {
+          cacheEncryptedMessage(cachedMessagesKey(selfId, active), parsed.payload as Message);
           const clientId = encryptedClientId(parsed.payload.body);
           void decryptForSelf(parsed.payload.body, selfId).then((body) => {
             if (live) setMessages((prev) => {
@@ -193,11 +232,19 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
     setError("");
     setSending(true);
     const clientId = `local-${Date.now()}`;
+    const clearText = draft.trim();
+    const clearAttachment = attachment;
+    const clearDraft = JSON.stringify({ text: clearText, image: clearAttachment });
+    const optimistic: Message = { id: clientId, body: clearDraft, createdAt: new Date().toISOString(), senderId: selfId, sender: { name: null, username: "you" }, readBy: [] };
+    setMessages((prev) => [...prev, optimistic]);
+    setDraft("");
+    setAttachment(null);
+    updateTyping(false, active);
     let encrypted: string;
     try {
       let members = activeConversation.members;
       try {
-        encrypted = await encryptForMembers(JSON.stringify({ text: draft.trim(), image: attachment }), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
+        encrypted = await encryptForMembers(clearDraft, members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
       } catch (cause) {
         if (!(cause instanceof Error) || !cause.message.includes("encryption key is not registered")) throw cause;
         // Recipient keys can arrive while their app is registering them. Refresh
@@ -208,29 +255,28 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
           setItems(list);
           members = list.find((item) => item.id === active)?.members ?? members;
         }
-        encrypted = await encryptForMembers(JSON.stringify({ text: draft.trim(), image: attachment }), members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
+        encrypted = await encryptForMembers(clearDraft, members.map((member) => ({ id: member.id, encryptionPublicKey: member.encryptionPublicKey ?? null })), selfId, clientId);
       }
     } catch (cause) {
       setError(cause instanceof Error && cause.message.includes("encryption key is not registered")
         ? "Encrypted chat is syncing for this recipient. Try sending again in a moment."
         : cause instanceof Error ? cause.message : "Could not encrypt message");
+      setMessages((prev) => prev.filter((message) => message.id !== optimistic.id));
+      setDraft(clearText);
+      setAttachment(clearAttachment);
       setSending(false);
       return;
     }
-    const clearDraft = JSON.stringify({ text: draft.trim(), image: attachment });
-    const optimistic: Message = { id: clientId, body: clearDraft, createdAt: new Date().toISOString(), senderId: selfId, sender: { name: null, username: "you" }, readBy: [] };
-    setMessages((prev) => [...prev, optimistic]);
-    setDraft("");
-    setAttachment(null);
-    updateTyping(false, active);
     try {
       const res = await fetch(`/api/conversations/${active}/messages`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: encrypted }) });
       const data = await res.json();
       if (!res.ok) {
         setMessages((prev) => prev.filter((message) => message.id !== optimistic.id));
-        setDraft(clearDraft);
+        setDraft(clearText);
+        setAttachment(clearAttachment);
         setError(data.error || "Could not send message");
       } else {
+        cacheEncryptedMessage(cachedMessagesKey(selfId, active), data as Message);
         setMessages((prev) => prev.some((message) => message.id === data.id)
           ? prev.map((message) => message.id === data.id ? { ...data, body: optimistic.body, readBy: message.readBy ?? [] } : message)
           : prev.map((message) => message.id === optimistic.id ? { ...data, body: optimistic.body, readBy: [] } : message));
@@ -238,7 +284,8 @@ export function ChatDrawer({ selfId }: { selfId: string }) {
       }
     } catch {
       setMessages((prev) => prev.filter((message) => message.id !== optimistic.id));
-      setDraft(clearDraft);
+      setDraft(clearText);
+      setAttachment(clearAttachment);
       setError("Could not reach Postrr. Your draft is still here.");
     } finally { setSending(false); }
   }

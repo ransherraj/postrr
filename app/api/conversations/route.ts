@@ -6,6 +6,7 @@ import { assertSameOrigin } from "@/lib/origin";
 import { isBlockedEitherWay } from "@/lib/visibility";
 import { notify } from "@/lib/notifications";
 import { chatSummaries } from "@/lib/mongo-chat";
+import { redisDel, redisGet, redisSet } from "@/lib/redis-cache";
 
 const createSchema = z.object({
   type: z.enum(["DIRECT", "GROUP"]),
@@ -16,6 +17,9 @@ const createSchema = z.object({
 export async function GET() {
   try {
     const user = await requireUser();
+    const cacheKey = `conversations:v1:${user.id}`;
+    const cached = await redisGet<{ items: unknown[] }>(cacheKey);
+    if (cached) return json(cached);
     const memberships = await prisma.conversationMember.findMany({
       where: { userId: user.id, status: "ACCEPTED" },
       include: {
@@ -46,7 +50,9 @@ export async function GET() {
           updatedAt: row.conversation.updatedAt,
         };
       });
-    return json({ items });
+    const result = { items };
+    void redisSet(cacheKey, result, 3);
+    return json(result);
   } catch (error) {
     return handleRouteError(error);
   }
@@ -126,6 +132,7 @@ export async function POST(req: Request) {
         payload: { kind: "GROUP_INVITE" },
       })));
     }
+    await Promise.all(uniqueIds.map((id) => redisDel(`conversations:v1:${id}`)));
     return json({ id: conversation.id, existing: false }, 201);
   } catch (error) {
     return handleRouteError(error);

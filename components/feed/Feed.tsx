@@ -37,7 +37,7 @@ export function StoryBar() {
         {stories.map((story, idx) => (
           <div key={story.id} className="flex flex-col items-center gap-1.5 shrink-0 w-16 group">
             <div className="relative story-ring rounded-full transition-transform group-hover:scale-105">
-              <Link href={`/u/${story.author.username}`} aria-label={`Open @${story.author.username}'s profile`} className="block rounded-full">
+              <button type="button" onClick={() => setActiveIdx(idx)} aria-label={`View @${story.author.username}'s story`} className="block rounded-full">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={
@@ -47,8 +47,7 @@ export function StoryBar() {
                 alt=""
                 className="w-14 h-14 rounded-full object-cover ring-2 ring-[var(--bg-raised)]"
               />
-              </Link>
-              <button type="button" onClick={() => setActiveIdx(idx)} aria-label={`View @${story.author.username}'s story`} className="absolute -bottom-1 -right-1 rounded-full bg-[var(--accent)] text-[#140700] text-[9px] font-bold px-1.5 py-0.5 ring-2 ring-[var(--bg-raised)]">View</button>
+              </button>
             </div>
             <Link href={`/u/${story.author.username}`} className="text-[11px] truncate w-full text-center text-[var(--muted)] hover:text-[var(--accent-2)]">
               @{story.author.username}

@@ -101,13 +101,22 @@ export function Composer() {
         const target = await presign.json();
         if (!presign.ok) throw new Error(target.error || "Upload rejected");
         if (target.driver === "local" || target.driver === "mongodb") {
-          const form = new FormData();
-          form.set("key", target.key);
-          form.set("file", uploadFile);
-          const local = await fetch(target.uploadUrl, { method: "POST", body: form });
-          if (!local.ok) {
-            const localErr = await local.json().catch(() => ({}));
-            throw new Error(localErr.error || "Local upload failed");
+          const chunkSize = target.driver === "mongodb" ? 3 * 1024 * 1024 : uploadFile.size;
+          const totalChunks = Math.ceil(uploadFile.size / chunkSize);
+          for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+            const chunk = uploadFile.slice(chunkIndex * chunkSize, Math.min(uploadFile.size, (chunkIndex + 1) * chunkSize), uploadFile.type);
+            const form = new FormData();
+            form.set("key", target.key);
+            form.set("file", new File([chunk], uploadFile.name, { type: uploadFile.type }));
+            if (target.driver === "mongodb") {
+              form.set("chunkIndex", String(chunkIndex));
+              form.set("totalChunks", String(totalChunks));
+            }
+            const local = await fetch(target.uploadUrl, { method: "POST", body: form });
+            if (!local.ok) {
+              const localErr = await local.json().catch(() => ({}));
+              throw new Error(localErr.error || `Upload failed on part ${chunkIndex + 1} of ${totalChunks}`);
+            }
           }
         } else {
           const put = await fetch(target.uploadUrl, {

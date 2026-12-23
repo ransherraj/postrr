@@ -42,3 +42,8 @@ export async function redisSet(key: string, value: unknown, ttlSeconds: number) 
     await client.set(key, JSON.stringify(value), { EX: ttlSeconds });
   } catch { /* Cache failures must not block a request. */ }
 }
+
+export async function redisDel(key: string) {
+  if (!client) return;
+  try { await ensureConnected(); await client.del(key); } catch { /* Cache failures must not block a request. */ }
+}

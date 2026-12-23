@@ -32,11 +32,10 @@ const patchSchema = z.object({
   website: safeHttpUrl.optional(),
   designation: z.string().max(120).optional(),
   socialLinks: socialLinksSchema.optional(),
-  image: z
-    .string()
-    .url()
-    .refine((value) => value.startsWith("https://") || value.startsWith("http://"))
-    .optional(),
+  image: z.string().max(1_400_000).refine((value) =>
+    value.startsWith("https://") || value.startsWith("http://") || /^\/api\/media\/[a-zA-Z0-9._/-]+$/.test(value) || /^data:image\/(jpeg|png|webp);base64,[a-zA-Z0-9+/]+=*$/.test(value),
+    "Use an image URL or a Postrr media link",
+  ).optional(),
   isPrivate: z.boolean().optional(),
   allowMessagesFrom: z.enum(["EVERYONE", "FOLLOWERS", "NOBODY"]).optional(),
   showActivityStatus: z.boolean().optional(),
