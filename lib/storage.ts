@@ -89,6 +89,14 @@ export async function writeLocalObject(key: string, body: Buffer | ReadableStrea
   await writeFile(dest, bytes);
 }
 
+export async function writeStoredObject(key: string, body: Buffer, contentType: string) {
+  if (driver === "s3") {
+    await s3().send(new PutObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key, Body: body, ContentType: contentType }));
+    return;
+  }
+  await writeLocalObject(key, body, contentType);
+}
+
 export async function deleteStoredObject(key: string) {
   if (driver === "s3") {
     await s3().send(new DeleteObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }));

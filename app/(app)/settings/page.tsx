@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Bell, Camera, Lock, Palette, Shield, User } from "lucide-react";
-import { signOut } from "next-auth/react";
+import { getSession, signOut } from "next-auth/react";
 import { useGlobalLoader } from "@/components/providers";
 import { formatPostDateTime } from "@/lib/posts";
 
@@ -25,6 +25,7 @@ export default function SettingsPage() {
   const [designation, setDesignation] = useState("");
   const [socialLinks, setSocialLinks] = useState<SocialLinks>({ instagram: "", linkedin: "", x: "", youtube: "", github: "", tiktok: "" });
   const [image, setImage] = useState("");
+  const [avatarPreview, setAvatarPreview] = useState("");
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
   const [allowMessagesFrom, setAllowMessagesFrom] = useState<"EVERYONE" | "FOLLOWERS" | "NOBODY">("EVERYONE");
@@ -114,6 +115,8 @@ export default function SettingsPage() {
   async function uploadProfilePhoto(file: File | null) {
     if (!file) return;
     setMessage("");
+    if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    setAvatarPreview(URL.createObjectURL(file));
     if (!new Set(["image/jpeg", "image/png", "image/webp"]).has(file.type)) {
       setMessage("Choose a JPEG, PNG, or WebP image.");
       return;
@@ -129,36 +132,32 @@ export default function SettingsPage() {
       if (!context) throw new Error("Could not process this image.");
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       bitmap.close();
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
-      if (!blob) throw new Error("Could not compress this image.");
-      const photo = new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.webp`, { type: "image/webp" });
-      if (photo.size > 3 * 1024 * 1024) throw new Error("Profile photos must be under 3 MB after compression.");
-
-      const presign = await fetch("/api/uploads/presign", {
+      let blob: Blob | null = null;
+      for (const quality of [0.82, 0.7, 0.58, 0.46]) {
+        blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", quality));
+        if (blob && blob.size <= 900 * 1024) break;
+      }
+      if (!blob || blob.size > 900 * 1024) throw new Error("Could not compress this image below 900 KB.");
+      const photoData = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Could not read compressed photo."));
+        reader.onerror = () => reject(new Error("Could not read compressed photo."));
+        reader.readAsDataURL(blob!);
+      });
+      const response = await fetch("/api/me/avatar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: photo.name, mimeType: photo.type, size: photo.size, allowAnyFile: false }),
+        body: JSON.stringify({ image: photoData }),
       });
-      const target = await presign.json();
-      if (!presign.ok) throw new Error(target.error || "Could not prepare profile photo upload.");
-      if (target.driver === "local" || target.driver === "mongodb") {
-        const form = new FormData();
-        form.set("key", target.key);
-        form.set("file", photo);
-        if (target.driver === "mongodb") { form.set("chunkIndex", "0"); form.set("totalChunks", "1"); }
-        const upload = await fetch(target.uploadUrl, { method: "POST", body: form });
-        if (!upload.ok) { const error = await upload.json().catch(() => ({})); throw new Error(error.error || "Profile photo upload failed."); }
-      } else {
-        const upload = await fetch(target.uploadUrl, { method: "PUT", headers: target.headers, body: photo });
-        if (!upload.ok) throw new Error("Profile photo upload failed.");
-      }
-      const complete = await fetch("/api/uploads/complete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uploadId: target.uploadId }) });
-      const uploaded = await complete.json();
-      if (!complete.ok) throw new Error(uploaded.error || "Could not verify profile photo upload.");
-      setImage(uploaded.url);
-      setMessage("Photo uploaded. Save profile to apply it.");
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Could not save this profile photo.");
+      setImage(result.image);
+      if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+      setAvatarPreview("");
+      void getSession().catch(() => {});
+      setMessage("Profile photo saved.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not upload profile photo.");
+      setMessage(error instanceof Error ? error.message : "Could not prepare profile photo.");
     } finally {
       setUploadingAvatar(false);
     }
@@ -233,12 +232,12 @@ export default function SettingsPage() {
           <div className="flex items-center gap-4">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={image || `https://api.dicebear.com/9.x/initials/svg?seed=${username || "u"}`}
+              src={avatarPreview || image || `https://api.dicebear.com/9.x/initials/svg?seed=${username || "u"}`}
               alt=""
               className="w-16 h-16 rounded-2xl object-cover ring-2 ring-[var(--line)]"
             />
             <div className="flex-1">
-              <label className="inline-flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-[var(--bg-hover)]"><Camera className="w-4 h-4" />{uploadingAvatar ? "Uploading photo…" : "Choose profile photo"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingAvatar} className="sr-only" onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void uploadProfilePhoto(file); }} /></label>
+              <label className="inline-flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold cursor-pointer hover:bg-[var(--bg-hover)]"><Camera className="w-4 h-4" />{uploadingAvatar ? "Compressing photo…" : "Choose profile photo"}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={uploadingAvatar} className="sr-only" onChange={(event) => { const file = event.target.files?.[0] ?? null; event.target.value = ""; void uploadProfilePhoto(file); }} /></label>
               <label className="block text-xs text-[var(--muted)]">Username</label><input value={username} onChange={(event) => setUsername(event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))} minLength={3} maxLength={24} pattern="[a-z0-9_]+" className="mt-1 w-full input-surface rounded-xl px-3 py-2 text-sm" aria-label="Username" /><p className="text-[10px] text-[var(--muted)]">3–24 letters, numbers or underscores. Must be available.</p>
               <input
                 value={image}
